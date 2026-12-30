@@ -22,7 +22,7 @@ export interface Frame {
 
 const IMPACT = 0.4;
 const DROP = 17.2;
-const REST_Y = 1.12, HOVER_Y = 2.35, HANG_Y = 3.3;
+const REST_Y = 0.74, HOVER_Y = 2.35, HANG_Y = 3.3;
 const TILT = 1.02;                                   // muzzle down
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
@@ -38,7 +38,7 @@ const mix3 = (a: Vec3, b: Vec3, k: number): Vec3 => [mix(a[0], b[0], k), mix(a[1
 
 const HOME: Vec3 = [0, 0, 0];
 const APART: Record<'slide' | 'barrel' | 'spring' | 'magazine', Vec3> = {
-  slide: [0, 1.3, 0], barrel: [0.1, 0.78, 0.25], spring: [0.05, 0.4, 0.25], magazine: [0.32, -1.25, 0],
+  slide: [0, 1.16, 0], barrel: [0.1, 0.70, 0.25], spring: [0.05, 0.36, 0.25], magazine: [0.32, -1.25, 0],
 };
 
 export function frameAt(beat: number): Frame {
@@ -52,7 +52,7 @@ export function frameAt(beat: number): Frame {
   const late = mix(HOVER_Y, HANG_Y, hang);
   const y = b < IMPACT ? mix(HANG_Y, REST_Y, fall) : b < 9 ? early : mix(late, REST_Y, fall);
   const tilt = b < 9 ? mix(TILT, 0, lift) : mix(0, TILT, hang);
-  const glide = ease(8, 9.6, b) * (1 - ease(10.4, 12.6, b));
+  const glide = ease(8.8, 10.4, b) * (1 - ease(11, 13.4, b));
 
   const open = ease(1.3, 2.8, b);
   const join = snap(3.4, 4, b), lock = snap(5.3, 6, b), click = snap(7.2, 8, b);
@@ -72,7 +72,7 @@ export function frameAt(beat: number): Frame {
     canopy: ease(8, 8.6, b) * (1 - ease(11.5, 14.5, b)),
     camera: {
       azimuth: 0.1 * Math.sin(turn) - 0.3 * glide,
-      elevation: 0.09 - 0.05 * glide,
+      elevation: -0.045 - 0.04 * glide,
       distance: 8.4 - 1.3 * glide,
     },
   };

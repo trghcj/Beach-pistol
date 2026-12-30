@@ -1,0 +1,19 @@
+// Opens tools/paint-sky.html in the installed Edge and saves the picture it paints.
+import { writeFileSync } from 'node:fs';
+import { chromium } from '@playwright/test';
+import { createServer } from 'vite';
+
+const server = await createServer({ server: { port: 4190, strictPort: true } });
+await server.listen();
+const browser = await chromium.launch({ channel: 'msedge', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] });
+try {
+  const page = await browser.newPage();
+  await page.goto('http://localhost:4190/tools/paint-sky.html');
+  await page.waitForFunction(() => window.picture, null, { timeout: 90_000 });
+  const data = await page.evaluate(() => window.picture);
+  if (!data.startsWith('data:image/webp')) throw new Error('this browser cannot write WebP');
+  writeFileSync('public/panorama.webp', Buffer.from(data.split(',')[1], 'base64'));
+} finally {
+  await browser.close();
+  await server.close();
+}
