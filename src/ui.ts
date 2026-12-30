@@ -4,7 +4,7 @@ import { checkLink } from './link';
 import { canListen, listenToTab } from './listen';
 import type { Player } from './player';
 import type { Quality } from './quality';
-import { LOOP_BEATS } from './timeline';
+import { LOOP_BEATS, SNAPS } from './timeline';
 
 const HELP = 'Search for a song, paste a link straight to an audio file, or choose a file.';
 const INVALID = "That doesn't look like a link. Paste the full address, starting with https://";
@@ -33,8 +33,6 @@ const TEMPO = {
 /** is this meant as an address, and not as words to search for? */
 const isAddress = (text: string) => /^[a-z][a-z\d+.-]*:\/\//i.test(text) || /^\S+\.\S+\/\S*$/.test(text);
 const minutes = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
-/** beats on which something snaps together */
-const SNAPS = [4, 6, 8];
 const REST_AFTER = 4000;
 
 export interface Ui {

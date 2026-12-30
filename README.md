@@ -1,7 +1,7 @@
 # Beach pistol
 
-A stylized pistol lands on a sunset beach, floats apart, snaps back together on the beat of your
-music, and dissolves into glowing sand. A seamless 18-beat loop in the browser, built with
+A stylized pistol lands on a sunset beach, comes apart and snaps back together one
+move per beat of your music, and dissolves into glowing sand. A seamless 18-beat loop in the browser, built with
 Three.js. There is also a small desktop window for it.
 
 <img src="public/still.jpg" width="640" alt="The assembled pistol over a sunset beach with green mountains">

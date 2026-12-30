@@ -40,16 +40,22 @@ be indistinguishable from a photograph.
 | Beats | Event |
 |---|---|
 | 0-1 | Lands muzzle first in the sand; sand sprays up |
-| 1-4 | Lifts and separates into five floating parts |
-| 4 | Barrel and spring snap into the slide; a gold wave runs along the shore |
+| 1-3 | Comes apart, one move per beat: magazine, slide, then barrel and spring |
+| 4 | Barrel snaps into the slide; a gold wave runs along the shore |
+| 5 | Spring snaps in |
 | 6 | Slide locks onto the frame; the sky and clouds brighten |
+| 7 | Magazine moves halfway in |
 | 8 | Magazine clicks in; the canopy lights up |
 | 8-11 | Camera glides around the finished pistol |
 | 11-16 | Dissolves into glowing sand, which swirls and rebuilds it |
 | 16-18 | Hangs in the air, then drops into beat 0 |
 
-Every animated value is a function of loop position (0 to 18) only, so state at
-18 equals state at 0.
+Each snap throws sparks and jolts the camera. On every beat a gold light climbs
+the mountains.
+
+The pistol, camera and light are functions of loop position (0 to 18) only, so
+their state at 18 equals their state at 0. The sea, mist and clouds run on their
+own clock, so a fast song does not speed them up.
 
 ## Music
 
@@ -58,7 +64,7 @@ Every animated value is a function of loop position (0 to 18) only, so state at
 - **Controls:** play/pause, volume, start point, tap tempo. The bar fades while
   the visitor watches and returns on movement, touch or keyboard focus.
 - **Tempo:** detected in the browser when the audio data is readable. It is
-  halved or doubled into 50-100 BPM to set the loop speed.
+  halved or doubled into 66-132 BPM to set the loop speed.
 - **Clock:** the loop follows the audio's own playback time so they cannot
   drift. With no music it runs silently at 66 BPM.
 

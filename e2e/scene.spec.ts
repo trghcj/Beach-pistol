@@ -71,9 +71,8 @@ test('the beach and sea stay fixed to the ground while the camera moves', async 
       return found;
     }, png);
 
-    const camera = new PerspectiveCamera(38, 1, 0.5, 90000);
-    camera.setViewOffset(W, H, 0, covered * 0.2, W, H);
-    aim(camera, frameAt(beat).camera, W / H);
+    const camera = new PerspectiveCamera(38, 1, 0.5, 90000), f = frameAt(beat);
+    aim(camera, { ...f.camera, distance: f.camera.distance - 0.14 * Math.max(0, f.pulse - 0.42) / 0.58 }, W, H, covered);
     let worst = 0;
     for (const [x, y, u, v] of seen) {
       const ray = new Vector3(((x + 0.5) / W) * 2 - 1, 1 - ((y + 0.5) / H) * 2, 0.5).unproject(camera).sub(camera.position);

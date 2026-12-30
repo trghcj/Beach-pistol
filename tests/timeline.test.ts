@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { frameAt, LOOP_BEATS, type Frame, type Vec3 } from '../src/timeline';
+import { frameAt, LOOP_BEATS, SNAPS, type Frame, type Vec3 } from '../src/timeline';
 
 const PARTS = ['slide', 'barrel', 'spring', 'frame', 'magazine'] as const;
 const dist = (v: Vec3) => Math.hypot(...v);
@@ -33,17 +33,41 @@ describe('the parts', () => {
   test('float apart by beat 3', () => {
     for (const p of ['slide', 'barrel', 'spring', 'magazine'] as const) expect(dist(frameAt(3).parts[p])).toBeGreaterThan(0.3);
   });
-  test('barrel and spring join the slide on beat 4', () => {
-    const { slide, barrel, spring } = frameAt(4).parts;
-    expect(barrel).toEqual(slide);
-    expect(spring).toEqual(slide);
-    expect(dist(slide)).toBeGreaterThan(0.3);
+  test('each beat of the assembly moves something, and it arrives on the beat', () => {
+    const at = (b: number) => frameAt(b).parts;
+    expect(dist(at(1).magazine)).toBeCloseTo(0, 5);
+    expect(dist(at(1.7).magazine)).toBeGreaterThan(0.8);
+    expect(dist(at(2).slide)).toBeCloseTo(0, 5);
+    expect(dist(at(2.7).slide)).toBeGreaterThan(0.8);
+    expect(at(4).barrel).toEqual(at(4).slide);
+    expect(at(3.4).barrel).not.toEqual(at(3.4).slide);
+    expect(at(5).spring).toEqual(at(5).slide);
+    expect(at(4.4).spring).not.toEqual(at(4.4).slide);
+    expect(dist(at(5.3).slide)).toBeGreaterThan(0.8);
+    expect(dist(at(6).slide)).toBeCloseTo(0, 5);
+    expect(dist(at(7).magazine)).toBeLessThan(0.7 * dist(at(6).magazine));
+    expect(dist(at(7).magazine)).toBeGreaterThan(0.2);
+    expect(dist(at(8).magazine)).toBeCloseTo(0, 5);
   });
-  test('slide locks on beat 6 and magazine on beat 8', () => {
-    expect(dist(frameAt(5).parts.slide)).toBeGreaterThan(0.1);
-    expect(dist(frameAt(6).parts.slide)).toBeCloseTo(0, 5);
-    expect(dist(frameAt(7).parts.magazine)).toBeGreaterThan(0.1);
-    expect(dist(frameAt(8).parts.magazine)).toBeCloseTo(0, 5);
+  test('sparks fly where and when something clicks in', () => {
+    for (const b of SNAPS) {
+      expect(frameAt(b - 0.05).spark.progress).toBe(0);
+      expect(frameAt(b + 0.1).spark.progress).toBeGreaterThan(0);
+    }
+    expect(frameAt(10).spark.progress).toBe(0);
+  });
+});
+
+describe('the pulse', () => {
+  test('peaks on every beat, hardest on the clicks, and has gone soft before the next', () => {
+    for (let b = 0; b < 18; b++) {
+      expect(frameAt(b).pulse).toBeGreaterThan(0.3);
+      expect(frameAt(b + 0.7).pulse).toBeLessThan(0.3 * frameAt(b).pulse);
+    }
+    expect(frameAt(6).pulse).toBeGreaterThan(1.8 * frameAt(10).pulse);
+  });
+  test('swells in, without a jump', () => {
+    for (let b = 0; b < 18; b += 0.005) expect(Math.abs(frameAt(b + 0.005).pulse - frameAt(b).pulse)).toBeLessThan(0.12);
   });
 });
 

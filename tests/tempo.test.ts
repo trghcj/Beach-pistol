@@ -4,11 +4,11 @@ import { clicks, noise } from './signals';
 
 const RATE = 22050;
 
-test.each([[120, 60], [66, 66], [48, 96], [100, 50], [174, 87]])('folds %i BPM to %i', (from, to) => {
+test.each([[120, 120], [66, 66], [48, 96], [100, 100], [174, 87]])('folds %i BPM to %i', (from, to) => {
   expect(foldBpm(from)).toBe(to);
 });
 
-test.each([[66, 66], [90, 90], [128, 64]])('finds the beat of a %i BPM click track', (bpm, folded) => {
+test.each([[66, 66], [90, 90], [128, 128], [170, 85]])('finds the beat of a %i BPM click track', (bpm, folded) => {
   const t = detectTempo(clicks({ bpm, offset: 0.25, seconds: 30, rate: RATE }), RATE)!;
   expect(Math.abs(t.bpm - folded)).toBeLessThan(0.5);
   const beat = 60 / bpm, err = (((t.offset - 0.25) % beat) + beat) % beat;
@@ -36,7 +36,7 @@ test('tapping needs four taps, and starts over after a 2 s pause', () => {
   expect(t.tap(9)).toBeNull();
 });
 
-test.each([[123.4, 61.7], [97.3, 97.3], [118.9, 59.45], [141.7, 70.85], [171.3, 85.65]])('%d BPM is found exactly enough to stay on the beat for a whole song', (played, folded) => {
+test.each([[123.4, 123.4], [97.3, 97.3], [118.9, 118.9], [141.7, 70.85], [171.3, 85.65]])('%d BPM is found exactly enough to stay on the beat for a whole song', (played, folded) => {
   const s = clicks({ bpm: played, offset: 0.3, seconds: 90, rate: RATE });
   noise(s.length, 0.05).forEach((v, i) => { s[i] += v; });
   const { bpm } = detectTempo(s, RATE)!;

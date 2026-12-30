@@ -37,6 +37,17 @@ void main() {
   gl_Position = projectionMatrix * view;
   gl_PointSize = vAlpha > 0. ? uSize * (.7 + 1.6 * dice.w * dice.w) / -view.z : 0.;
 }`;
+const SPARKS = /* glsl */ `
+attribute vec4 dice; uniform float uSpark, uSize; uniform vec3 uFrom; varying vec3 vColor; varying float vAlpha;
+void main() {
+  float t = uSpark, a = 6.2832 * dice.x, up = dice.y * 2. - 1., reach = (.35 + 1.5 * dice.z * dice.z) * (1. - exp(-4.5 * t));
+  vec3 p = uFrom + vec3(cos(a) * sqrt(1. - up * up), up, sin(a) * sqrt(1. - up * up)) * reach - vec3(0., .9 * t * t, 0.);
+  vec4 view = viewMatrix * vec4(p, 1.);
+  vColor = mix(vec3(1., .42, .08), vec3(1., .78, .36), dice.w);
+  vAlpha = uSpark > 0. ? pow(1. - t, 1.6) : 0.;
+  gl_Position = projectionMatrix * view;
+  gl_PointSize = vAlpha > 0. ? uSize * (1.1 + 2.4 * dice.w * dice.w) / -view.z : 0.;
+}`;
 const FRAG = /* glsl */ `
 varying vec3 vColor; varying float vAlpha;
 void main() {
@@ -83,16 +94,17 @@ function sample(pieces: Piece[], count: number) {
 }
 
 export function createGrains(pieces: Piece[], pose: THREE.Matrix4) {
-  const uniforms = { uDissolve: { value: 0 }, uTurn: { value: 0 }, uSplash: { value: 0 }, uSize: { value: 1 }, uPose: { value: pose } };
+  const uniforms = { uDissolve: { value: 0 }, uTurn: { value: 0 }, uSplash: { value: 0 }, uSpark: { value: 0 }, uFrom: { value: new THREE.Vector3() }, uSize: { value: 1 }, uPose: { value: pose } };
   const make = (vertexShader: string) => new THREE.Points(new THREE.BufferGeometry(),
     new THREE.ShaderMaterial({ vertexShader, fragmentShader: FRAG, uniforms, transparent: true, depthWrite: false }));
-  const sand = make(VERT), splash = make(SPLASH);
-  for (const p of [sand, splash]) { p.frustumCulled = false; p.renderOrder = 5; }
-  const n = 2600;
-  splash.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-  splash.geometry.setAttribute('dice', new THREE.BufferAttribute(Float32Array.from({ length: n * 4 }, Math.random), 4));
+  const sand = make(VERT), splash = make(SPLASH), sparks = make(SPARKS);
+  for (const p of [sand, splash, sparks]) { p.frustumCulled = false; p.renderOrder = 5; }
+  for (const [p, n] of [[splash, 2600], [sparks, 420]] as const) {
+    p.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    p.geometry.setAttribute('dice', new THREE.BufferAttribute(Float32Array.from({ length: n * 4 }, Math.random), 4));
+  }
   return {
-    objects: [sand, splash],
+    objects: [sand, splash, sparks],
     setCount(count: number) {
       const s = sample(pieces, count);
       sand.geometry.dispose();
@@ -105,10 +117,13 @@ export function createGrains(pieces: Piece[], pose: THREE.Matrix4) {
       uniforms.uDissolve.value = f.dissolve;
       uniforms.uTurn.value = turn;
       uniforms.uSplash.value = f.splash;
-      uniforms.uSize.value = pixelsPerUnit * 0.0125;
+      uniforms.uSpark.value = f.spark.progress;
+      uniforms.uFrom.value.set(...f.spark.at).applyMatrix4(pose);
+      uniforms.uSize.value = pixelsPerUnit * 0.0125 * (1 + 0.5 * f.pulse);      // the cloud of sand breathes with the beat
+      sparks.visible = f.spark.progress > 0;
       sand.visible = f.dissolve > 0;
       splash.visible = f.splash > 0;
     },
-    dispose() { for (const p of [sand, splash]) { p.geometry.dispose(); p.material.dispose(); } },
+    dispose() { for (const p of [sand, splash, sparks]) { p.geometry.dispose(); p.material.dispose(); } },
   };
 }

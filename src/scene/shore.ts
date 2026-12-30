@@ -132,7 +132,8 @@ void main() {
   vec3 sea = mix(under, seen, clamp(.10 + .92 * skim, 0., .95) * smoothstep(-.1, 1.2, d));
   float off = (az * uSqueeze - SUN_AZ) / uSqueeze;
   float path = exp(-pow(off / (.016 + .10 * el), 2.)) + .30 * exp(-pow(off / (.06 + .26 * el), 2.));
-  float glint = smoothstep(.02, .17, r1.y * .7 + r2.x * .8 + r3.x * .5);
+  // where a pixel covers several ripples, their glitter blends instead of breaking into blocks
+  float ripple = r1.y * .7 + r2.x * .8 + r3.x * .5, blend = clamp(fwidth(ripple) * 1.5, 0., .5), glint = smoothstep(.02 - blend, .17 + blend, ripple);
   sea += vec3(1., .64, .26) * path * (.52 + .45 * uBright) * mix(.62, .22 + 1.75 * glint, exp(-far / 120.)) * smoothstep(.62, .02, el);
   sea *= 1. - .45 * shade;
 

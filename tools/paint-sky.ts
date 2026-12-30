@@ -5,7 +5,7 @@ import { NOISE, PANORAMA } from '../src/scene/glsl';
 const FULL = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 1., 1.); }`;
 
 const PAINT = /* glsl */ `
-varying vec2 vUv;
+varying vec2 vUv; uniform vec2 uPixel;
 ${NOISE}${PANORAMA}
 const vec3 SUN = vec3(.58, .42, -.70);
 
@@ -44,8 +44,20 @@ float ground(vec2 p, int n) {
     float d = length(p + warp - k.y * vec2(sin(k.x), -cos(k.x))) / k.w;
     if (d < 1.) h = max(h, k.z * pow(1. - d, 1.12)) + .12 * min(h, k.z * (1. - d)) * (1. - d);
   }
-  float r = ridged(p * .0052, n);
-  return h * (.70 + .62 * r) - 3.;
+  float r = ridged(p * .0052, n), gully = ridged(p * .0150 + warp * .02 + 9., n - 1);
+  return h * (.58 + .56 * r + .26 * gully) - 3.;
+}
+
+/** treetops: height of the crowns in x, a number for each tree in y */
+vec2 crowns(vec2 p, float size) {
+  vec2 g = p / size, c = floor(g), best = vec2(0.);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 id = c + vec2(x, y); float r = hash(id + 5.);
+    vec2 d = g - id - .5 - .7 * (vec2(r, hash(id + 71.)) - .5);
+    float h = (.6 + .4 * r) * sqrt(max(0., 1. - dot(d, d) / (.42 + .3 * r)));
+    if (h > best.x) best = vec2(h, r);
+  }
+  return best;
 }
 
 vec3 sky(float az, float el) {
@@ -68,8 +80,8 @@ float cloud(vec2 p, int n) {
   return cover + (fbm(q, n) - .5) * 1.25 - .23;
 }
 
-void main() {
-  float az = (vUv.x - .5) * WIDE, el = vUv.y * vUv.y * HIGH;
+vec4 paint(vec2 at) {
+  float az = (at.x - .5) * WIDE, el = at.y * at.y * HIGH;
   vec3 c = sky(az, el);
 
   vec2 p = vec2(az, el);
@@ -86,7 +98,7 @@ void main() {
     body = mix(warm * 1.03, body, smoothstep(.0, .45, d));          // thin edges glow
     c = mix(c, body, a * .93);
   }
-  float open = 1.;                                                   // 1 where the sky is free, 0 on land
+  float far = 1.;                                                    // see landAlpha
 
   vec3 dir = vec3(sin(az) * cos(el), sin(el), -cos(az) * cos(el));
   if (el < .30 && az < .45) {
@@ -101,19 +113,37 @@ void main() {
     if (hit) {
       for (int i = 0; i < 6; i++) { float m = .5 * (was + t); vec3 q = vec3(0, 2, 0) + dir * m; if (q.y < ground(q.xz, 3)) t = m; else was = m; }
       vec3 q = vec3(0, 2, 0) + dir * t;
-      float e = 1.6 + t * .0014, h = ground(q.xz, 6);
-      vec3 n = normalize(vec3(h - ground(q.xz + vec2(e, 0), 6), e, h - ground(q.xz + vec2(0, e), 6)));
-      float tuft = fbm(q.xz * .16, 4), sun = clamp(dot(n, normalize(SUN)), 0., 1.);
-      float hollow = smoothstep(.05, .55, ridged(q.xz * .0052, 4));
-      vec3 leaf = mix(vec3(.09, .22, .14), vec3(.27, .44, .17), smoothstep(.25, .75, tuft));
-      vec3 rock = mix(vec3(.24, .22, .29), vec3(.45, .38, .40), tuft);
-      vec3 land = mix(rock, leaf, smoothstep(.40, .60, n.y + (tuft - .5) * .35));
-      vec3 light = vec3(.50, .60, .72) * (.42 + .62 * hollow) + vec3(1.36, 1.0, .58) * pow(sun, 1.2) * 1.55;
-      vec3 k = land * light * (.72 + .56 * tuft);
-      vec3 haze = mix(vec3(.50, .60, .73), vec3(.90, .69, .58), smoothstep(-.25, .36, az));
-      k = mix(k, haze, clamp(1. - exp(-pow(t / 1750., 1.55)), 0., 1.));
-      k = mix(k, haze, .34 * exp(-q.y / 26.));
-      c = k; open = 0.;
+      float e = 1.2 + t * .0010, h = ground(q.xz, 7);
+      vec3 n = normalize(vec3(h - ground(q.xz + vec2(e, 0), 7), e, h - ground(q.xz + vec2(0, e), 7)));
+      vec3 broad = normalize(vec3(ground(q.xz - vec2(14, 0), 4) - ground(q.xz + vec2(14, 0), 4), 28., ground(q.xz - vec2(0, 14), 4) - ground(q.xz + vec2(0, 14), 4)));
+      vec3 S = normalize(SUN);
+      // forest: crowns of two sizes, thinner and lower on steep ground, where rock shows
+      // laid out as seen from the beach, so they stand upright on any slope
+      vec2 face = vec2(az * t, q.y * .80 + t * .22); face += 5. * (vec2(noise(face * .13), noise(face * .13 + 30.)) - .5);
+      vec2 big = crowns(face, 6.2), small = crowns(face * mat2(.8, .6, -.6, .8) + 50., 3.4);
+      float patches = fbm(q.xz * .012, 4), tuft = fbm(q.xz * .30, 3);
+      float woods = smoothstep(.50, .68, broad.y + (patches - .5) * .42 - .10 * smoothstep(110., 210., q.y));
+      float crown = clamp(.62 * big.x + .55 * small.x * (.5 + .5 * noise(face * .09)), 0., 1.);
+      vec3 leaf = mix(vec3(.055, .155, .095), vec3(.19, .33, .115), smoothstep(.10, .95, crown * .62 + .30 * big.y + .55 * (patches - .45)));
+      leaf = mix(leaf, vec3(.30, .38, .13), .45 * smoothstep(.55, .75, patches));                 // sunnier clearings
+      // rock: layers that run along the slope, cracks that run down it
+      float layers = noise(vec2(q.y * .32 + 3. * noise(q.xz * .03), dot(q.xz, vec2(.02)))), crack = ridged(vec2(dot(q.xz, vec2(.05, .03)), q.y * .012), 4);
+      vec3 rock = mix(vec3(.215, .195, .235), vec3(.50, .435, .43), .55 * layers + .45 * tuft) * (.62 + .60 * crack);
+      rock = mix(rock, leaf, .35 * smoothstep(.45, .7, tuft));
+      // light: the low sun, with the shadow one ridge throws on the next, and the sky from above
+      float shade = 1.;
+      for (float s = 9.; s < 520.; s *= 1.33) { vec3 at = q + S * s; shade = min(shade, .5 + 7. * (at.y - ground(at.xz, 4)) / s); }
+      shade = smoothstep(0., 1., clamp(shade, 0., 1.));
+      float sun = clamp(dot(normalize(mix(n, broad, .35 * woods)), S), 0., 1.);
+      float lump = mix(1., (.52 + .80 * crown) * (.72 + .56 * fbm(face * .045, 4)), woods);
+      float hollow = smoothstep(.02, .55, ridged(q.xz * .0052, 4));
+      vec3 light = vec3(.44, .56, .72) * (.40 + .55 * hollow) * (.6 + .4 * n.y) + vec3(1.55, 1.08, .56) * sun * shade * 1.75;
+      vec3 k = mix(rock, leaf * 1.25, woods) * light * lump;
+      // air: blue away from the sun, golden toward it, thicker low down
+      vec3 haze = mix(vec3(.52, .62, .75), vec3(.95, .73, .56), smoothstep(-.30, .36, az));
+      k = mix(k, haze, clamp(1. - exp(-pow(t / 1900., 1.5)), 0., 1.));
+      k = mix(k, haze, .30 * exp(-q.y / 24.));
+      c = k; far = landAlpha(t);
     }
   }
   // the row of trees behind the beach, tall on the left, ending where the water starts
@@ -130,16 +160,22 @@ void main() {
     if (el < tall) {
       float f = fbm(vec2(x * 1.6, el * 420.), 4), top = el / tall;
       c = mix(vec3(.05, .11, .08), vec3(.24, .33, .13), smoothstep(.25, .8, f * .8 + top * .35)) * (.75 + .5 * top);
-      open = 0.;
+      far = landAlpha(200.);
     }
   }
-  gl_FragColor = vec4(c, .5 + .5 * open);       // half, not zero: a browser drops the color of fully clear pixels
+  return vec4(c, far);                          // never below half: a browser drops the color of fully clear pixels
+}
+void main() {
+  gl_FragColor = paint(vUv);
+  vec3 sum = vec3(0.);                          // four looks at each pixel, for clean edges
+  for (int i = 0; i < 4; i++) sum += paint(vUv + uPixel * (vec2(i & 1, i >> 1) * .5 - .25 + vec2(.1, -.1) * (float(i & 1) - .5))).rgb;
+  gl_FragColor.rgb = sum / 4.;
 }
 `;
 
-const WIDTH = 4096, HEIGHT = 1536, STEP = 256;       // small tiles, so no single draw takes the driver too long
+const WIDTH = Number(new URLSearchParams(location.search).get('width') ?? 4096), HEIGHT = (WIDTH * 3) / 8, STEP = 64;       // small tiles, so no single draw takes the driver too long
 const renderer = new THREE.WebGLRenderer(), target = new THREE.WebGLRenderTarget(WIDTH, HEIGHT, { depthBuffer: false });
-const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ vertexShader: FULL, fragmentShader: PAINT, depthTest: false }));
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ vertexShader: FULL, fragmentShader: PAINT, uniforms: { uPixel: { value: new THREE.Vector2(1 / WIDTH, 1 / HEIGHT) } }, depthTest: false }));
 quad.frustumCulled = false;
 const scene = new THREE.Scene().add(quad), camera = new THREE.Camera(), pixels = new Uint8Array(WIDTH * HEIGHT * 4);
 target.scissorTest = true;
@@ -147,6 +183,8 @@ for (let y = 0; y < HEIGHT; y += STEP) for (let x = 0; x < WIDTH; x += STEP) {
   target.scissor.set(x, y, STEP, STEP);
   renderer.setRenderTarget(target);
   renderer.render(scene, camera);
+  renderer.readRenderTargetPixels(target, x, y, 1, 1, pixels);                 // wait for it
+  if (x === 0) await new Promise((r) => setTimeout(r));                         // and let the browser breathe
 }
 renderer.readRenderTargetPixels(target, 0, 0, WIDTH, HEIGHT, pixels);
 const canvas = document.createElement('canvas'), image = new ImageData(WIDTH, HEIGHT);

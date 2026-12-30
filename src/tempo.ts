@@ -14,8 +14,8 @@ const CONFIDENCE = 0.15;
 
 /** Doubles or halves a tempo until the 18-beat loop runs at a comfortable speed. */
 export function foldBpm(bpm: number): number {
-  while (bpm >= 100) bpm /= 2;
-  while (bpm < 50) bpm *= 2;
+  while (bpm >= 132) bpm /= 2;
+  while (bpm < 66) bpm *= 2;
   return bpm;
 }
 

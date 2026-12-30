@@ -52,7 +52,7 @@ export class Ear {
   /** Small corrections are taken at once; a beat that is new only when it is heard twice in a row. */
   weigh(found: Tempo): Tempo | null {
     let heard = found;
-    // near 50 and 100 the same music can be counted at half or double speed
+    // near 66 and 132 the same music can be counted at half or double speed
     if (this.now && near(found.bpm, 2 * this.now.bpm)) {
       heard = { bpm: found.bpm / 2, offset: found.offset };
       if (!this.agrees(heard, this.now)) heard.offset += 60 / found.bpm;      // the other half of the beats

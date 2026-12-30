@@ -16,17 +16,18 @@ ${NOISE}
 float erodeAt(vec3 p) { return clamp(.27 - p.x * .15 + (noise3(p * 5.) - .5) * .20 + (noise3(p * 19.) - .5) * .12, .02, .6); }
 `;
 
-const uDissolve = { value: 0 };
+const uDissolve = { value: 0 }, uFlash = { value: 0 };
 
 function material(color: number, metalness: number, roughness: number, worn: number): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color, metalness, roughness });
   m.onBeforeCompile = (s) => {
     s.uniforms.uDissolve = uDissolve;
+    s.uniforms.uFlash = uFlash;
     s.uniforms.uWorn = { value: worn };
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSpot, vFlat;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSpot = position; vFlat = normal;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vSpot, vFlat; uniform float uDissolve, uWorn;\n${ERODE}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vSpot, vFlat; uniform float uDissolve, uWorn, uFlash;\n${ERODE}`)
       .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
         float left = erodeAt(vSpot) - uDissolve;
         if (uDissolve > 0. && left < 0.) discard;
@@ -38,6 +39,7 @@ function material(color: number, metalness: number, roughness: number, worn: num
       .replace('#include <roughnessmap_fragment>', /* glsl */ `#include <roughnessmap_fragment>
         roughnessFactor = clamp(roughnessFactor + (noise3(vSpot * vec3(9., 30., 9.)) - .5) * .16 - rub * .15, .08, 1.);`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
+        totalEmissiveRadiance += vec3(1.5, .74, .24) * uFlash * (.05 + .75 * edge);
         if (uDissolve > 0.) totalEmissiveRadiance += vec3(1.6, .72, .20) * smoothstep(.05, 0., left);`);
   };
   return m;
@@ -146,6 +148,9 @@ function magazine(): [Finish, THREE.BufferGeometry][] {
   ];
 }
 
+/** Only the harder beats flash: 0 for a gentle one, 1 for a click. */
+export const flash = (f: Frame) => Math.max(0, f.pulse - 0.42) / 0.58;
+
 export interface Piece { part: PartName; finish: Finish; mesh: THREE.Mesh }
 
 export function createPistol() {
@@ -166,7 +171,9 @@ export function createPistol() {
       group.position.set(...f.pistol.position);
       group.rotation.set(...f.pistol.rotation);
       for (const p of Object.keys(parts) as PartName[]) parts[p].position.set(...f.parts[p]);
+      group.scale.setScalar(1 + 0.022 * f.pulse);
       uDissolve.value = f.dissolve;
+      uFlash.value = flash(f);
       group.visible = f.dissolve < 0.62;
       group.updateMatrixWorld();
     },

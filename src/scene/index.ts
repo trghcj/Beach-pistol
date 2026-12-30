@@ -1,9 +1,9 @@
 /** Draws one Frame of the loop. */
 import * as THREE from 'three';
-import type { Frame } from '../timeline';
+import { LOOP_BEATS, type Frame } from '../timeline';
 import { SETTINGS, type Quality } from '../quality';
 import { createGrains } from './grains';
-import { createPistol } from './pistol';
+import { createPistol, flash } from './pistol';
 import { createShore } from './shore';
 import { createSky } from './sky';
 import { aim } from './view';
@@ -28,6 +28,9 @@ function mirrorSky(renderer: THREE.WebGLRenderer): THREE.Texture {
   ball.material.dispose();
   return texture;
 }
+
+/** seconds until the movement of the sea repeats */
+const SEA = (LOOP_BEATS * 60) / 66;
 
 function glow(color: string, size: number): THREE.Sprite {
   const c = document.createElement('canvas');
@@ -84,7 +87,7 @@ export async function createScene(canvas: HTMLCanvasElement, quality: Quality) {
   heap.position.set(-1.4, 0, 0);
   scene.add(sky.mesh, shore.mesh, pistol.group, canopy.group, heap, sun, fill, ...grains.objects);
 
-  let now = quality, width = 1, height = 1;
+  let now = quality, width = 1, height = 1, covered = 0;
   function fit() {
     const s = SETTINGS[now], device = window.devicePixelRatio || 1;
     renderer.setPixelRatio(now === 'high' ? Math.min(device, s.pixelRatio) : Math.min(device, 1.5) * s.pixelRatio);
@@ -100,26 +103,27 @@ export async function createScene(canvas: HTMLCanvasElement, quality: Quality) {
   setQuality(quality);
 
   return {
-    /** `turn` is the place in the loop as an angle, 0 to 2 pi, so moving water has no seam either. */
-    draw(f: Frame, turn: number) {
-      const { squeeze, tan } = aim(camera, f.camera, width / height);
+    /** `turn` is the place in the loop as an angle, 0 to 2 pi. Sea and weather follow `seconds`: a fast song must not speed them up. */
+    draw(f: Frame, turn: number, seconds: number) {
+      const { squeeze, tan } = aim(camera, { ...f.camera, distance: f.camera.distance - 0.14 * flash(f) }, width, height, covered);
+      const bright = f.sky + 0.18 * f.pulse;
 
       pistol.update(f);
       grains.update(f, turn, renderer.domElement.height / 2 / tan);
       canopy.group.position.set(-25 / squeeze, 0, -56);
       canopy.update(f.canopy);
-      sky.update(camera, squeeze, f.sky);
+      sky.update(camera, squeeze, bright, f.pulse, f.passed, f.push, seconds);
       const [x, y] = f.pistol.position, stuck = Math.max(0, 1 - (y - 0.74) / 0.8);
       heap.visible = stuck > 0;
       heap.scale.set(0.52, 0.20 * stuck, 0.42);
       const u = shore.uniforms;
-      u.uSqueeze.value = squeeze; u.uBright.value = f.sky; u.uWave.value = f.wave; u.uCanopy.value = f.canopy; u.uTurn.value = turn;
+      u.uSqueeze.value = squeeze; u.uBright.value = bright; u.uWave.value = f.wave; u.uCanopy.value = f.canopy; u.uTurn.value = ((seconds % SEA) / SEA) * Math.PI * 2;
       u.uTent.value.copy(canopy.group.position);
       u.uShadow.value.set(x - 0.35 - 0.12 * y, 0.35 + 0.1 * y, 1.25 + 0.25 * y, (0.95 / (0.75 + 0.35 * y)) * (1 - 0.75 * f.dissolve));
       renderer.render(scene, camera);
     },
-    /** Moves the picture up by this many CSS pixels, to keep clear of the music bar. */
-    lift(pixels: number) { camera.setViewOffset(width, height, 0, pixels, width, height); },
+    /** Keeps the pistol clear of this many CSS pixels at the bottom, where the music bar is. */
+    cover(pixels: number) { covered = pixels; },
     resize(w: number, h: number) { width = Math.max(1, w); height = Math.max(1, h); fit(); },
     setQuality,
     dispose() { sky.dispose(); shore.dispose(); pistol.dispose(); grains.dispose(); renderer.dispose(); },

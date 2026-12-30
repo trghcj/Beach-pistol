@@ -31,4 +31,8 @@ const float WIDE = 2.7925, HIGH = 1.0472, SUN_AZ = .432, SUN_EL = .024;
 vec2 panorama(float az, float el, float squeeze) {
   return vec2(az * squeeze / WIDE + .5, sqrt(clamp(el, 0., HIGH) / HIGH));
 }
+// The picture's alpha says how far the land is, .5 near to .9 far, and 1 where the sky is free.
+const float NEAR = 200., FAR = 2300.;
+float landAlpha(float metres) { return .5 + .4 * floor(32. * clamp((metres - NEAR) / (FAR - NEAR), 0., 1.) + .5) / 32.; }
+float metresOf(float alpha) { return NEAR + (FAR - NEAR) * clamp((alpha - .5) / .4, 0., 1.); }
 `;
