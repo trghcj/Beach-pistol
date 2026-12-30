@@ -42,7 +42,8 @@ button:disabled { color: #93a0a1; border-color: #3c4a50; cursor: default; }
 .play:not(.on) .when-playing, .play.on .when-paused { display: none; }
 .quiet { padding: 0 10px; border-color: transparent; color: var(--soft); }
 .solid { background: var(--text); border-color: var(--text); color: var(--panel); }
-select { background: var(--panel); }
+/* Safari ignores our background on its own menu style, so draw the arrow here */
+select { appearance: none; -webkit-appearance: none; padding: 0 22px 0 9px; background: linear-gradient(45deg, transparent 50%, var(--text) 50%) right 12px center / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, var(--text) 50%) right 6px center / 6px 6px no-repeat, var(--panel); }
 
 .add { display: grid; gap: 6px; align-content: start; }
 .row { display: flex; gap: 8px; }

@@ -84,3 +84,39 @@ test('the beach and sea stay fixed to the ground while the camera moves', async 
     expect(worst, `metres off at beat ${beat}`).toBeLessThan(0.012);     // colors come in steps of 0.016
   }
 });
+
+test('the quality menu is drawn in our colors, not pale text on the system white', async ({ page }) => {
+  await page.goto('/?beat=8');
+  await expect(page.locator('#quality')).toHaveCSS('appearance', 'none');
+});
+
+test('the picture never goes blank when the quality steps down', async ({ page }) => {
+  // slow every frame, and note frames that end with the canvas resized (so cleared) and not drawn again
+  await page.addInitScript(() => {
+    const seen = { resized: 0, blank: 0 };
+    let empty = false;
+    Object.assign(window, { seen });
+    for (const side of ['width', 'height'] as const) {
+      const own = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, side)!;
+      Object.defineProperty(HTMLCanvasElement.prototype, side, { ...own, set(v) { own.set!.call(this, v); if (this.id === 'scene') { empty = true; seen.resized++; } } });
+    }
+    const gl = WebGL2RenderingContext.prototype;
+    for (const name of ['drawArrays', 'drawElements'] as const) {
+      const own = gl[name] as (...a: unknown[]) => void;
+      Object.assign(gl, { [name](this: unknown, ...a: unknown[]) { empty = false; own.apply(this, a); } });
+    }
+    const frame = window.requestAnimationFrame;
+    window.requestAnimationFrame = (f) => frame.call(window, (t) => {
+      const until = performance.now() + 60;
+      while (performance.now() < until);
+      f(t);
+      if (empty) seen.blank++;
+    });
+  });
+  await page.goto('/');
+  await page.locator('html[data-ready]').waitFor();
+  const seen = () => page.evaluate(() => (window as unknown as { seen: { resized: number; blank: number } }).seen);
+  const { resized } = await seen();
+  await expect.poll(async () => (await seen()).resized, { timeout: 20_000 }).toBeGreaterThan(resized);
+  expect((await seen()).blank).toBe(0);
+});

@@ -86,8 +86,8 @@ function step(ms: number) {
     if (frozen !== null) moving = (beat * 60) / 66;
     else if (position !== shown) moving += Math.min(gap, 0.1);
     shown = position;
+    watchSpeed(now, gap);     // before drawing: a new quality clears the canvas
     scene.draw(frameAt(beat), (beat / LOOP_BEATS) * Math.PI * 2, moving);
-    watchSpeed(now, gap);
   }
   document.documentElement.dataset.ready = '1';
   requestAnimationFrame(step);
