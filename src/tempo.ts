@@ -45,6 +45,20 @@ function repeats(r: Float32Array, lag: number): number {
   return sum / (r.length - lag);
 }
 
+/** How strongly the rises follow a steady wave of this period, and where its crests are. */
+function wave(r: Float32Array, period: number): { power: number; phase: number } {
+  const w = (2 * Math.PI) / period;
+  // turning a vector step by step is much faster than a sine and cosine for each value
+  const turnRe = Math.cos(w), turnIm = Math.sin(w);
+  let re = 0, im = 0, c = 1, s = 0;
+  for (let i = 0; i < r.length; i++) {
+    re += r[i] * c;
+    im += r[i] * s;
+    [c, s] = [c * turnRe - s * turnIm, s * turnRe + c * turnIm];
+  }
+  return { power: re * re + im * im, phase: Math.atan2(im, re) / w };
+}
+
 export function detectTempo(samples: Float32Array, rate: number): Tempo | null {
   const hop = Math.round(rate / HOPS_PER_SECOND), hops = rate / hop;
   if (samples.length < MIN_SECONDS * rate) return null;
@@ -62,24 +76,24 @@ export function detectTempo(samples: Float32Array, rate: number): Tempo | null {
     if (score > best) [best, lag, strength] = [score, l, once];
   }
   if (strength < CONFIDENCE * whole) return null;
+  // the search above accepts neighbors, so step to the one that really repeats best before refining
+  lag = [lag - 1, lag, lag + 1].reduce((x, y) => (repeats(r, y) > repeats(r, x) ? y : x));
 
-  // the exact period and phase: the wave that fits the whole excerpt best.
-  // A small error here would let the scene drift away from the song.
-  let period = lag, phase = 0, power = 0;
+  // The exact period: the wave that fits the whole excerpt best. A small error here would let the
+  // scene drift away from the song. The rough period may span two beats, so half of it counts too.
+  let period = lag, phase = 0, spacing = lag, power = 0;
   for (let k = -150; k <= 150; k++) {
-    const p = lag * (1 + k * 0.0002), w = (2 * Math.PI) / p;
-    let re = 0, im = 0;
-    for (let i = 0; i < r.length; i++) {
-      re += r[i] * Math.cos(w * i);
-      im += r[i] * Math.sin(w * i);
-    }
-    if (re * re + im * im > power) [power, period, phase] = [re * re + im * im, p, Math.atan2(im, re) / w];
+    const p = lag * (1 + k * 0.0002), one = wave(r, p), two = wave(r, p / 2);
+    if (one.power + two.power <= power) continue;
+    power = one.power + two.power;
+    period = p;
+    [phase, spacing] = one.power >= two.power ? [one.phase, p] : [two.phase, p / 2];
   }
 
-  // when the tempo is halved, keep the stronger of the two beats
+  // several moments can be the beat then: keep the strongest
   const raw = (hops * 60) / period, bpm = foldBpm(raw), step = period * (raw / bpm);
   let offset = phase, comb = -Infinity;
-  for (let first = phase; first < phase + step - period / 2; first += period) {
+  for (let first = phase; first < phase + step - spacing / 2; first += spacing) {
     let sum = 0;
     for (let i = first; i < r.length; i += step) {
       const at = Math.round(i);

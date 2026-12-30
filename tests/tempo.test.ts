@@ -35,3 +35,11 @@ test('tapping needs four taps, and starts over after a 2 s pause', () => {
   expect(tempo.offset).toBe(2.4);
   expect(t.tap(9)).toBeNull();
 });
+
+test.each([[123.4, 61.7], [97.3, 97.3], [118.9, 59.45], [141.7, 70.85], [171.3, 85.65]])('%d BPM is found exactly enough to stay on the beat for a whole song', (played, folded) => {
+  const s = clicks({ bpm: played, offset: 0.3, seconds: 90, rate: RATE });
+  noise(s.length, 0.05).forEach((v, i) => { s[i] += v; });
+  const { bpm } = detectTempo(s, RATE)!;
+  const beatsLost = Math.abs(bpm - folded) * 4;       // after four minutes
+  expect(beatsLost).toBeLessThan(0.1);
+});

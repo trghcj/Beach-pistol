@@ -6,8 +6,12 @@ export default defineConfig({
   timeout: 45_000,
   use: {
     baseURL: 'http://localhost:4173',
-    channel: 'msedge',
-    launchOptions: { args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] },
   },
+  // Edge by default; `npx playwright install firefox webkit` first, then `npm run e2e:all` runs all three
+  projects: [
+    { name: 'edge', use: { channel: 'msedge', launchOptions: { args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] } } },
+    { name: 'firefox', use: { browserName: 'firefox' } },
+    { name: 'webkit', use: { browserName: 'webkit' } },
+  ],
   webServer: { command: 'npm run build && npm run preview -- --port 4173 --strictPort', port: 4173, reuseExistingServer: false },
 });

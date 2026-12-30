@@ -8,6 +8,7 @@ const HELP = 'Use a link straight to an audio file, or choose one from your devi
 const INVALID = "That doesn't look like a link. Paste the full address, starting with https://";
 const INSECURE = 'This site can only play https links. Try the same link with https:// or choose a file.';
 const LOAD_ERROR = "That link didn't play. It may not be an audio file, or the site may not allow it.";
+const FILE_ERROR = "That file didn't play. Your browser may not support its format.";
 const TEMPO = {
   none: HELP,
   finding: 'Listening for the beat…',
@@ -32,7 +33,7 @@ export function createUi(root: HTMLElement, player: Player, onQuality: (q: Quali
   const bar = get('music'), play = get<HTMLButtonElement>('play'), more = get<HTMLButtonElement>('more');
   const link = get<HTMLInputElement>('link'), file = get<HTMLInputElement>('file'), tap = get<HTMLButtonElement>('tap');
   const start = get<HTMLInputElement>('start'), volume = get<HTMLInputElement>('volume'), message = get('message'), strip = get('beats');
-  let linkProblem = '';
+  let linkProblem = '', fromFile = false;
 
   const bars = Array.from({ length: LOOP_BEATS }, (_, i) => {
     const e = document.createElement('i');
@@ -50,7 +51,7 @@ export function createUi(root: HTMLElement, player: Player, onQuality: (q: Quali
     put(get('song'), s.name ?? 'No music yet');
     put(get('bpm'), `${Math.round(s.tempo.bpm)} BPM`);
     tap.disabled = s.name === null;
-    const problem = linkProblem || (s.loadError ? LOAD_ERROR : '');
+    const problem = linkProblem || (s.loadError ? (fromFile ? FILE_ERROR : LOAD_ERROR) : '');
     put(message, problem || TEMPO[s.tempoState]);
     message.classList.toggle('problem', problem !== '');
     start.max = String(Number.isFinite(s.duration) ? Math.max(1, Math.floor(s.duration) - 1) : 240);
@@ -81,6 +82,7 @@ export function createUi(root: HTMLElement, player: Player, onQuality: (q: Quali
 
   function add(source: { url: string; name: string } | File) {
     linkProblem = '';
+    fromFile = source instanceof File;
     link.value = '';
     link.blur();
     void player.load(source);

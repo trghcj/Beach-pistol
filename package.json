@@ -11,7 +11,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "e2e": "playwright test",
+    "e2e": "playwright test --project=edge",
+    "e2e:all": "playwright test",
     "paint": "node tools/paint-sky.mjs"
   },
   "dependencies": {

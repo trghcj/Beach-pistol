@@ -23,17 +23,32 @@ const ui = createUi(document.body, player, (q) => {
   speed = { since: 0, frames: 0 };
 });
 
-scene = await createScene(get<HTMLCanvasElement>('scene'), quality).catch((e: unknown) => {
-  console.info('The 3D scene could not start:', e);
-  get('scene').hidden = true;
-  get<HTMLImageElement>('still').src = './still.jpg';
-  get('still').hidden = get('unsupported').hidden = false;
-  return null;
-});
-scene?.setQuality(quality);              // it may have been changed while loading
 const resize = () => scene?.resize(window.innerWidth, window.innerHeight);
+
+/** Starts the 3D scene, and starts it afresh when the browser has dropped its graphics, as phones do in the background. */
+async function build(): Promise<void> {
+  const canvas = get<HTMLCanvasElement>('scene'), wanted = quality;
+  try {
+    const made = await createScene(canvas, wanted);
+    if (quality !== wanted) made.setQuality(quality);       // changed while loading
+    scene = made;
+    resize();
+  } catch (e) {
+    console.info('The 3D scene could not start:', e);
+    canvas.hidden = true;
+    get<HTMLImageElement>('still').src = './still.jpg';
+    get('still').hidden = get('unsupported').hidden = false;
+    return;
+  }
+  canvas.addEventListener('webglcontextrestored', () => {
+    scene?.dispose();
+    scene = null;
+    canvas.replaceWith(canvas.cloneNode());
+    void build();
+  }, { once: true });
+}
 window.addEventListener('resize', resize);
-resize();
+await build();
 
 /** Steps the quality down when the picture stays slow. Gaps from a hidden tab do not count. */
 function watchSpeed(now: number, gap: number) {
