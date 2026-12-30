@@ -37,6 +37,8 @@ export async function createSky(small: boolean) {
   mesh.renderOrder = -10;
   return {
     mesh, texture: picture as THREE.Texture,
+    /** from the camera to the corners of the picture */
+    corners,
     update(camera: THREE.PerspectiveCamera, squeeze: number, bright: number) {
       corners.forEach((c, i) => c.set(i % 2 ? 1 : -1, i < 2 ? -1 : 1, 0.5).unproject(camera).sub(camera.position));
       uniforms.uSqueeze.value = squeeze;

@@ -31,14 +31,14 @@ void main() {
 }
 `;
 
-const VERT = /* glsl */ `varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }`;
+const VERT = /* glsl */ `void main() { gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }`;
 
 const FRAG = /* glsl */ `
 uniform sampler2D uPano, uSand;
 uniform float uSqueeze, uBright, uWave, uCanopy, uTurn, uSoft;
 uniform vec4 uShadow;          // x, z, half length, strength
-uniform vec3 uTent;
-varying vec3 vP;
+uniform vec3 uTent, uCorner[4];
+uniform vec2 uSize;
 ${NOISE}${PANORAMA}
 vec3 mirror(float az, float el, float lod) {
   vec3 c = textureLod(uPano, panorama(az, el, uSqueeze), lod).rgb;
@@ -50,15 +50,20 @@ vec3 mirror(float az, float el, float lod) {
   return c;
 }
 void main() {
-  vec3 v = vP - cameraPosition; float far = length(v.xz); v = normalize(v);
+  // Follow the view down to the ground. Positions handed over from the corners of so large a plane are
+  // centimetres off, differently in every frame, which makes the whole beach swim.
+  vec2 at = gl_FragCoord.xy / uSize;
+  vec3 v = mix(mix(uCorner[0], uCorner[1], at.x), mix(uCorner[2], uCorner[3], at.x), at.y);
+  v *= cameraPosition.y / max(-v.y, 1e-5);
+  vec3 ground = vec3(cameraPosition.x + v.x, 0., cameraPosition.z + v.z); float far = length(v.xz); v = normalize(v);
   float az = atan(v.x, -v.z), el = asin(-v.y);
-  float z = vP.z;
-  // distance to the waterline: negative on the sand
-  float line = 1.25 + .34 * z / uSqueeze + .55 * sin(z * .11 + .6) * smoothstep(60., 0., -z) + .10 * sin(z * .9 + 1.) + .05 * sin(uTurn * 2. + z * .3);
-  float d = vP.x - line, thin = 1. + far * .035;
+  float z = ground.z;
+  // distance to the waterline: negative on the sand. Its small bends fade out far away, where they would look like teeth
+  float line = 1.25 + .34 * z / uSqueeze + .55 * sin(z * .11 + .6) * smoothstep(60., 0., -z) + .10 * sin(z * .9 + 1.) * exp(-far * .07) + .05 * sin(uTurn * 2. + z * .3);
+  float d = ground.x - line, thin = 1. + far * .035;
 
   // sea
-  float swell = fbm(vec2(vP.x * .10 + .3 * sin(uTurn), z * .55 + .35 * cos(uTurn)) , 3) - .45;
+  float swell = fbm(vec2(ground.x * .10 + .3 * sin(uTurn), z * .55 + .35 * cos(uTurn)) , 3) - .45;
   float tilt = swell * .045 * smoothstep(0., .25, el);
   vec3 seen = mirror(az, max(0., el * .85 + tilt) + .004, 3.2);
   float facing = pow(1. - clamp(el * 1.35, 0., 1.), 3.);
@@ -70,7 +75,7 @@ void main() {
   sea *= 1. + .55 * swell * smoothstep(.02, .2, el);
 
   // sand
-  vec2 q = vP.xz;
+  vec2 q = ground.xz;
   vec3 s1 = texture2D(uSand, q / 6.4).xyz, s2 = texture2D(uSand, mat2(.8, .6, -.6, .8) * q / 10.7 + .37).xyz;
   float fade = exp(-far / 34.), damp = smoothstep(-1.5 * thin, -.25, d);
   vec2 slope = ((s1.xy - .5) * .72 + (s2.xy - .5) * .46) * 2. * fade * (1. - .93 * damp);
@@ -82,9 +87,9 @@ void main() {
   sand = mix(sand, vec3(.93, .74, .60), .30 * (1. - exp(-far / 90.)));
   vec3 wet = mix(sand * vec3(.76, .71, .72), mirror(az, el * .9 + .01, 4.), .30 + .30 * facing);
   sand = mix(sand, wet, damp * .9);
-  float tent = exp(-dot(vP - uTent, vP - uTent) / 26.);
+  float tent = exp(-dot(ground - uTent, ground - uTent) / 26.);
   sand += vec3(1., .62, .22) * tent * uCanopy * .55;
-  vec2 sh = (vP.xz - uShadow.xy) / vec2(uShadow.z, uShadow.z * .42);
+  vec2 sh = (ground.xz - uShadow.xy) / vec2(uShadow.z, uShadow.z * .42);
   float shade = uShadow.w * exp(-dot(sh, sh) * 1.5);
   sand *= 1. - shade * vec3(.62, .60, .50);
   sea *= 1. - .45 * shade;
@@ -124,11 +129,12 @@ function sandTile(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
   return target;
 }
 
-export function createShore(renderer: THREE.WebGLRenderer, panorama: THREE.Texture) {
+export function createShore(renderer: THREE.WebGLRenderer, panorama: THREE.Texture, corners: THREE.Vector3[]) {
   const tile = sandTile(renderer);
   const uniforms = {
     uPano: { value: panorama }, uSand: { value: tile.texture }, uSqueeze: { value: 1 }, uBright: { value: 0 }, uWave: { value: 0 },
     uCanopy: { value: 0 }, uTurn: { value: 0 }, uSoft: { value: 1 }, uShadow: { value: new THREE.Vector4() }, uTent: { value: new THREE.Vector3() },
+    uCorner: { value: corners }, uSize: { value: new THREE.Vector2() },
   };
   const plane = new THREE.PlaneGeometry(120000, 60100).rotateX(-Math.PI / 2).translate(0, 0, -30000);
   const mesh = new THREE.Mesh(plane, new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms }));

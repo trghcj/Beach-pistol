@@ -1,4 +1,7 @@
 import { expect, test } from '@playwright/test';
+import { PerspectiveCamera, Vector3 } from 'three';
+import { aim } from '../src/scene/view';
+import { frameAt } from '../src/timeline';
 
 /** Firefox notes that Three.js fills some textures later; nothing is wrong with the picture. */
 const HARMLESS = /incurring lazy initialization|After reporting 32, no further warnings/;
@@ -35,4 +38,49 @@ test('the scene comes back after the browser drops its graphics, as phones do', 
   expect(await page.locator('#scene').count()).toBe(1);
   expect(after.length / before.length).toBeGreaterThan(0.97);     // a scene without its sand or sky packs much smaller
   expect(after.length / before.length).toBeLessThan(1.03);
+});
+
+test('the beach and sea stay fixed to the ground while the camera moves', async ({ page }) => {
+  const W = 900, H = 900, TILE = 4;
+  await page.setViewportSize({ width: W, height: H });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  // paint where on the ground each pixel lies, in place of its color
+  await page.addInitScript((tile) => {
+    const original = WebGL2RenderingContext.prototype.shaderSource;
+    WebGL2RenderingContext.prototype.shaderSource = function (shader, source) {
+      const end = source.includes('sampler2D uPano, uSand') ? source.lastIndexOf('}') : -1;
+      original.call(this, shader, end < 0 ? source : `${source.slice(0, end)} gl_FragColor = vec4(fract(ground.xz / ${tile}.), 1., 1.); }`);
+    };
+  }, TILE);
+  for (const beat of [8, 9.6, 9.65, 10.4]) {
+    await page.goto(`/?beat=${beat}`);
+    await page.locator('html[data-ready]').waitFor();
+    const covered = await page.evaluate(() => innerHeight - document.querySelector('#music')!.getBoundingClientRect().top);
+    await page.addStyleTag({ content: 'body > *:not(#scene) { visibility: hidden }' });
+    const png = (await page.locator('#scene').screenshot()).toString('base64');
+    const seen = await page.evaluate(async (data) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+      const context = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const { data: all, width } = context.getImageData(0, 0, image.width, image.height), found: number[][] = [];
+      for (let y = 600; y < 900; y += 7) for (let x = 5; x < 900; x += 30) {
+        const i = (y * width + x) * 4;
+        if (all[i + 2] === 255) found.push([x, y, all[i] / 255, all[i + 1] / 255]);
+      }
+      return found;
+    }, png);
+
+    const camera = new PerspectiveCamera(38, 1, 0.5, 90000);
+    camera.setViewOffset(W, H, 0, covered * 0.2, W, H);
+    aim(camera, frameAt(beat).camera, W / H);
+    let worst = 0;
+    for (const [x, y, u, v] of seen) {
+      const ray = new Vector3(((x + 0.5) / W) * 2 - 1, 1 - ((y + 0.5) / H) * 2, 0.5).unproject(camera).sub(camera.position);
+      const at = ray.multiplyScalar(-camera.position.y / ray.y).add(camera.position);
+      const off = (a: number, b: number) => { const d = a / TILE - b; return Math.abs(d - Math.round(d)) * TILE; };
+      worst = Math.max(worst, off(at.x, u), off(at.z, v));
+    }
+    expect(seen.length).toBeGreaterThan(500);
+    expect(worst, `metres off at beat ${beat}`).toBeLessThan(0.012);     // colors come in steps of 0.016
+  }
 });

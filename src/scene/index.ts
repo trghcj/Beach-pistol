@@ -6,10 +6,7 @@ import { createGrains } from './grains';
 import { createPistol } from './pistol';
 import { createShore } from './shore';
 import { createSky } from './sky';
-
-const FOV = 38, TARGET_Y = 2.12;
-/** half the width that must stay in view on a narrow screen */
-const HALF_WIDTH = 1.95;
+import { aim } from './view';
 
 /** A small sky for the metal to mirror: blue above, sunset at the right, sand below. */
 function mirrorSky(renderer: THREE.WebGLRenderer): THREE.Texture {
@@ -69,9 +66,9 @@ export async function createScene(canvas: HTMLCanvasElement, quality: Quality) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 90000);
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(38, 1, 0.5, 90000);
   scene.environment = mirrorSky(renderer);
-  const sky = await createSky(quality === 'low'), shore = createShore(renderer, sky.texture);
+  const sky = await createSky(quality === 'low'), shore = createShore(renderer, sky.texture, sky.corners);
   const pistol = createPistol(), grains = createGrains(pistol.pieces, pistol.group.matrixWorld), canopy = createCanopy();
   const sun = new THREE.DirectionalLight(0xffb469, 3.4), fill = new THREE.DirectionalLight(0xc4d6ff, 2.0);
   sun.position.set(6, 2.4, -4.6);
@@ -87,12 +84,12 @@ export async function createScene(canvas: HTMLCanvasElement, quality: Quality) {
   heap.position.set(-1.4, 0, 0);
   scene.add(sky.mesh, shore.mesh, pistol.group, canopy.group, heap, sun, fill, ...grains.objects);
 
-  let now = quality, width = 1, height = 1, squeeze = 1;
+  let now = quality, width = 1, height = 1;
   function fit() {
     const s = SETTINGS[now], device = window.devicePixelRatio || 1;
     renderer.setPixelRatio(now === 'high' ? Math.min(device, s.pixelRatio) : Math.min(device, 1.5) * s.pixelRatio);
     renderer.setSize(width, height, false);
-    camera.aspect = width / height;
+    renderer.getDrawingBufferSize(shore.uniforms.uSize.value);
   }
   function setQuality(q: Quality) {
     now = q;
@@ -105,15 +102,7 @@ export async function createScene(canvas: HTMLCanvasElement, quality: Quality) {
   return {
     /** `turn` is the place in the loop as an angle, 0 to 2 pi, so moving water has no seam either. */
     draw(f: Frame, turn: number) {
-      const { azimuth, elevation, distance } = f.camera;
-      const tan = Math.max(Math.tan((FOV * Math.PI) / 360), HALF_WIDTH / (distance * camera.aspect));
-      camera.fov = (Math.atan(tan) * 360) / Math.PI;
-      // on a narrow screen the background is pressed together, so mountains and sun both stay in view
-      squeeze = Math.min(2.1, Math.max(1, 0.5 / (tan * camera.aspect)));
-      camera.position.set(Math.sin(azimuth) * Math.cos(elevation) * distance, TARGET_Y + Math.sin(elevation) * distance, Math.cos(azimuth) * Math.cos(elevation) * distance);
-      camera.lookAt(0, TARGET_Y, 0);
-      camera.updateProjectionMatrix();
-      camera.updateMatrixWorld();
+      const { squeeze, tan } = aim(camera, f.camera, width / height);
 
       pistol.update(f);
       grains.update(f, turn, renderer.domElement.height / 2 / tan);
