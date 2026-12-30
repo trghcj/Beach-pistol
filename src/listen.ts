@@ -2,17 +2,22 @@
 import type { Heard } from './ear';
 import type { Live } from './player';
 
+/** enough for the beat finder, in samples a second */
 const RATE = 22_050;
+
+/** Gives the sound of a track in pieces, each with the moment it is heard. Only Chrome and its relatives have it. */
+type Piece = { timestamp: number; sampleRate: number; numberOfFrames: number; numberOfChannels: number; copyTo(to: Float32Array, o: { planeIndex: number; format: string }): void; close(): void };
+type Processor = new (o: { track: MediaStreamTrack; maxBufferSize?: number }) => { readable: ReadableStream<Piece> };
+const processor = () => (window as { MediaStreamTrackProcessor?: Processor }).MediaStreamTrackProcessor;
 
 /** Sharing a tab with its sound works in Chrome, Edge and their relatives on computers. */
 export const canListen = () => !!navigator.mediaDevices && 'getDisplayMedia' in navigator.mediaDevices
-  && 'suppressLocalAudioPlayback' in navigator.mediaDevices.getSupportedConstraints() && !/Android/i.test(navigator.userAgent);
+  && 'suppressLocalAudioPlayback' in navigator.mediaDevices.getSupportedConstraints() && !!processor() && !/Android/i.test(navigator.userAgent);
 
 export type Refusal = 'cancelled' | 'no-sound' | 'failed';
 
 /** Asks which tab to listen to. Call it during a click. */
 export async function listenToTab(name: string, onHeard: (h: Heard) => void, onEnd: () => void): Promise<Live | Refusal> {
-  const context = new AudioContext({ sampleRate: RATE });
   let stream: MediaStream;
   try {
     const asked: Record<string, unknown> = {
@@ -29,7 +34,6 @@ export async function listenToTab(name: string, onHeard: (h: Heard) => void, onE
     }
     stream = await navigator.mediaDevices.getDisplayMedia(asked);
   } catch (e) {
-    void context.close();
     return (e as DOMException).name === 'NotAllowedError' ? 'cancelled' : 'failed';
   }
 
@@ -38,7 +42,6 @@ export async function listenToTab(name: string, onHeard: (h: Heard) => void, onE
     if (over) return;
     over = true;
     stream.getTracks().forEach((t) => t.stop());
-    void context.close();
     worker?.terminate();
   };
   const sound = stream.getAudioTracks()[0];
@@ -47,22 +50,56 @@ export async function listenToTab(name: string, onHeard: (h: Heard) => void, onE
     return 'no-sound';
   }
   try {
-    await context.audioWorklet.addModule('./listen.js');
-    await context.resume();
-    const node = new AudioWorkletNode(context, 'listen');
     const ear = (worker = new Worker(new URL('./beat.worker.ts', import.meta.url), { type: 'module' }));
-    ear.postMessage({ listen: true, rate: context.sampleRate });
     ear.onmessage = ({ data }: MessageEvent<Heard>) => { if (!over) onHeard(data); };
-    let begin: number | null = null;
-    node.port.onmessage = ({ data }: MessageEvent<{ sound: Float32Array; end: number }>) => {
-      if (over) return;
-      begin ??= data.end - data.sound.length / context.sampleRate;
-      ear.postMessage(data.sound);
-    };
-    context.createMediaStreamSource(new MediaStream([sound])).connect(node).connect(context.destination);   // silent, but keeps it running
     for (const track of stream.getTracks()) track.addEventListener('ended', () => { if (!over) { stop(); onEnd(); } });
     if (stream.getTracks().some((t) => t.readyState === 'ended')) throw new Error('sharing already ended');
-    return { name, stop, time: () => (begin === null ? 0 : context.currentTime - begin) };
+
+    // Shared sound arrives here about a tenth of a second late, but its time stamps say when it is heard.
+    const pieces = new (processor()!)({ track: sound, maxBufferSize: 200 }).readable.getReader();
+    let begin: number | null = null, rate = 0, sent = 0;
+    const send = (piece: Float32Array<ArrayBuffer>) => {
+      sent += piece.length;
+      ear.postMessage(piece, [piece.buffer]);
+    };
+    /** Gaps in the sound still count as time. */
+    const fill = (until: number) => {
+      const gap = Math.round((until - begin!) * rate) - sent;
+      if (gap > rate * 0.02) send(new Float32Array(Math.min(gap, rate * 15)));
+      if (gap > rate * 15) sent = Math.round((until - begin!) * rate);
+    };
+    const quiet = setInterval(() => {
+      if (over) clearInterval(quiet);
+      else if (begin !== null) fill(performance.now() / 1000 - 1);       // a tab that is paused may send nothing at all
+    }, 1000);
+    void (async () => {
+      for (;;) {
+        const { value, done } = await pieces.read();
+        if (done || over) {
+          value?.close();
+          return;
+        }
+        const at = value.timestamp / 1e6, every = Math.max(1, Math.round(value.sampleRate / RATE));
+        const piece = new Float32Array(Math.floor(value.numberOfFrames / every)), channel = new Float32Array(value.numberOfFrames);
+        for (let c = 0; c < value.numberOfChannels; c++) {
+          value.copyTo(channel, { planeIndex: c, format: 'f32-planar' });
+          for (let i = 0; i < piece.length * every; i++) piece[Math.floor(i / every)] += channel[i] / every / value.numberOfChannels;
+        }
+        if (begin === null) {
+          begin = at;
+          rate = value.sampleRate / every;
+          ear.postMessage({ listen: true, rate });
+        }
+        value.close();
+        fill(at);
+        send(piece);
+      }
+    })().catch((e) => { if (!over) { console.info('The sound of the tab stopped:', e); stop(); onEnd(); } });
+    return {
+      name, stop,
+      time: () => (begin === null ? 0 : performance.now() / 1000 - begin),
+      follow: (tapped) => ear.postMessage({ tapped }),
+    };
   } catch (e) {
     console.info('Could not listen to the tab:', e);
     stop();

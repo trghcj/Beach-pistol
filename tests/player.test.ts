@@ -51,6 +51,13 @@ describe('tempo', () => {
     expect(player.state.tempoState).toBe('tapped');
     expect(player.state.tempo.bpm).toBeCloseTo(80);
   });
+  test('taps near the tempo that was found only move the beat', async () => {
+    const { audio, player } = setup(async () => ({ bpm: 80.4, offset: 0 }));
+    await player.load(song('a.mp3'));
+    for (const t of [1, 1.76, 2.49, 3.25]) { audio.currentTime = t; player.tap(); }
+    expect(player.state.tempo.bpm).toBe(80.4);
+    expect(player.state.tempo.offset).toBeCloseTo(3.25, 1);
+  });
   test('an analysis that finishes after tapping does not undo the taps', async () => {
     let finish!: (t: Tempo) => void;
     const { audio, player } = setup(() => new Promise((r) => { finish = r; }));
@@ -105,7 +112,7 @@ describe('playing', () => {
 });
 
 describe('listening to another tab', () => {
-  const live = () => ({ name: 'Another tab', clock: 0, stopped: 0, time() { return this.clock; }, stop() { this.stopped++; } });
+  const live = () => ({ name: 'Another tab', clock: 0, stopped: 0, tapped: [] as Tempo[], follow(t: Tempo) { this.tapped.push(t); }, time() { return this.clock; }, stop() { this.stopped++; } });
   test('the scene settles on the beat it hears', () => {
     const { player } = setup(), tab = live();
     player.listen(tab);
@@ -134,6 +141,21 @@ describe('listening to another tab', () => {
     for (const t of [1, 1.75, 2.5, 3.25]) { tab.clock = t; player.tap(); }
     player.heard({ bpm: 60, offset: 0 });
     expect(player.state.tempo.bpm).toBeCloseTo(80);
+  });
+  test('after tapping, the sound keeps the scene on the tapped beat', () => {
+    const { player } = setup(), tab = live();
+    player.listen(tab);
+    for (const t of [1, 1.75, 2.5, 3.25]) { tab.clock = t; player.tap(); }
+    expect(tab.tapped).toEqual([{ bpm: expect.closeTo(80), offset: expect.closeTo(3.25) }]);
+    player.heard({ bpm: 80.6, offset: 1.02 });
+    expect(player.state).toMatchObject({ tempoState: 'tapped', tempo: { bpm: 80.6, offset: 1.02 } });
+    player.heard({ bpm: 80.6, offset: 1.02 + 30 / 80.6 });       // the off-beat, from a look before the taps
+    expect(player.state.tempo.offset).toBe(1.02);
+    player.heard('unclear');
+    expect(player.state.tempoState).toBe('tapped');
+    player.heard('silent');                                       // the song is over: the next one is found afresh
+    player.heard({ bpm: 100, offset: 0 });
+    expect(player.state).toMatchObject({ tempoState: 'live', tempo: { bpm: 100 } });
   });
   test.each(['silent', 'unclear'] as const)('%s keeps the scene moving', (what) => {
     const { player } = setup();

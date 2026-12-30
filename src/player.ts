@@ -1,7 +1,7 @@
 /** Plays a song and says where in the loop the scene should be. */
 import { chase, positionAt, realign } from './clock';
 import type { Heard } from './ear';
-import { TapTempo, type Tempo } from './tempo';
+import { beatsApart, TapTempo, type Tempo } from './tempo';
 
 export type TempoState = 'none' | 'finding' | 'found' | 'blocked' | 'unclear' | 'tapped' | 'live' | 'silent';
 export type Analyse = (source: string | File, signal: AbortSignal) => Promise<Tempo | null | 'blocked'>;
@@ -9,8 +9,10 @@ export type Analyse = (source: string | File, signal: AbortSignal) => Promise<Te
 /** Sound that plays elsewhere and is only listened to. */
 export interface Live {
   name: string;
-  /** seconds since listening began */
+  /** seconds since listening began, as heard */
   time(): number;
+  /** taps say which beat to follow */
+  follow(tapped: Tempo): void;
   stop(): void;
 }
 
@@ -30,6 +32,7 @@ export interface PlayerState {
   duration: number;
 }
 
+const near = (a: Tempo, b: Tempo) => Math.abs(a.bpm / b.bpm - 1) < 0.09;
 const SILENT: Tempo = { bpm: 66, offset: 0 };
 /** longest gap between two reports of the audio clock that is filled in, in seconds */
 const FILL = 0.25;
@@ -49,6 +52,7 @@ export class Player {
   private report = { time: -1, at: 0 };     // last report of the audio clock, and when it came
   private lastTime = 0;
   private live: Live | null = null;
+  private found: Tempo | null = null;      // what the sound itself said
   private lastNow: number | null = null;   // when the last position was handed out, while listening
 
   constructor(private readonly audio: HTMLAudioElement, private readonly analyse: Analyse, options: { moving?: boolean; beat?: number } = {}) {
@@ -89,7 +93,10 @@ export class Player {
     this.moved = true;
     if (found === 'blocked') this.set({ tempoState: 'blocked' });
     else if (found === null) this.set({ tempoState: 'unclear' });
-    else this.set({ tempo: found, tempoState: 'found' });
+    else {
+      this.found = found;
+      this.set({ tempo: found, tempoState: 'found' });
+    }
   }
 
   /** Follows sound that plays elsewhere, in place of a song. */
@@ -106,8 +113,11 @@ export class Player {
   }
 
   heard(what: Heard): void {
-    if (!this.live || this.state.tempoState === 'tapped') return;
-    if (typeof what === 'string') this.set({ tempoState: what });
+    if (!this.live) return;
+    if (this.state.tempoState === 'tapped' && what !== 'silent') {
+      // the sound keeps the tapped beat in place; anything else is a look from before the taps
+      if (typeof what !== 'string' && near(what, this.state.tempo) && Math.abs(beatsApart(what, this.state.tempo)) < 0.3) this.set({ tempo: what });
+    } else if (typeof what === 'string') this.set({ tempoState: what });
     else this.set({ tempo: what, tempoState: 'live' });
   }
 
@@ -143,8 +153,11 @@ export class Player {
 
   tap(): void {
     if (this.state.name === null) return;
-    const tempo = this.taps.tap(this.live ? this.live.time() : this.audio.currentTime);
-    if (!tempo) return;
+    const taps = this.taps.tap(this.live ? this.live.time() : this.audio.currentTime);
+    if (!taps) return;
+    this.live?.follow(taps);
+    // the sound gives a more exact speed than taps can
+    const tempo = this.found && near(taps, this.found) ? { bpm: this.found.bpm, offset: taps.offset } : taps;
     this.moved = true;
     this.set({ tempo, tempoState: 'tapped' });
   }
@@ -206,6 +219,7 @@ export class Player {
   private leaveSong(): void {
     this.started = false;
     this.moved = true;
+    this.found = null;
   }
 
   private set(change: Partial<PlayerState>): void {

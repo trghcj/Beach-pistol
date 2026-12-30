@@ -32,7 +32,7 @@ test('tapping needs four taps, and starts over after a 2 s pause', () => {
   expect([0, 0.8, 1.6].map((s) => t.tap(s))).toEqual([null, null, null]);
   const tempo = t.tap(2.4)!;
   expect(tempo.bpm).toBeCloseTo(75);
-  expect(tempo.offset).toBe(2.4);
+  expect(tempo.offset).toBeCloseTo(2.4);
   expect(t.tap(9)).toBeNull();
 });
 
@@ -42,4 +42,20 @@ test.each([[123.4, 123.4], [97.3, 97.3], [118.9, 118.9], [141.7, 70.85], [171.3,
   const { bpm } = detectTempo(s, RATE)!;
   const beatsLost = Math.abs(bpm - folded) * 4;       // after four minutes
   expect(beatsLost).toBeLessThan(0.1);
+});
+
+test('many unsteady taps still give a steady tempo', () => {
+  const t = new TapTempo();
+  let tempo = null;
+  for (let i = 0; i < 24; i++) tempo = t.tap(i * 0.6 + 0.03 * Math.sin(i * 7.3) + (i === 23 ? 0.03 : 0));
+  expect(tempo!.bpm).toBeCloseTo(100, 0);
+  expect(Math.abs(tempo!.bpm - 100)).toBeLessThan(0.3);
+  expect(Math.abs(tempo!.offset - 23 * 0.6)).toBeLessThan(0.02);
+});
+test('a hint chooses the tempo and which half of the beats counts', () => {
+  const s = clicks({ bpm: 88, offset: 0.3, seconds: 15, rate: RATE }), half = 30 / 88;
+  const t = detectTempo(s, RATE, { bpm: 89, offset: 14 * 2 * half + 0.3 + half + 0.03 })!;
+  expect(t.bpm).toBeCloseTo(88, 0);
+  const beats = ((t.offset - 0.3 - half) * 88) / 60;
+  expect(Math.abs(beats - Math.round(beats))).toBeLessThan(0.08);
 });

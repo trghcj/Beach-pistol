@@ -211,9 +211,10 @@ const fakeTab = (page: Page, kind: 'beat' | 'mute' | 'refused') => page.addInitS
     picture.getContext('2d');
     const stream = picture.captureStream(1);
     if (k === 'beat') {
-      const c = new AudioContext(), out = c.createMediaStreamDestination();
+      const c = new AudioContext(), out = c.createMediaStreamDestination(), zero = c.currentTime + 0.2;
+      Object.assign(window, { firstClick: performance.now() + 200 });
       for (let i = 0; i < 80; i++) {
-        const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + 0.2 + (i * 60) / 80;
+        const o = c.createOscillator(), g = c.createGain(), t = zero + (i * 60) / 80;
         o.frequency.value = 180;
         g.gain.setValueAtTime(0, 0); g.gain.setValueAtTime(0.8, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.07); g.gain.setValueAtTime(0, t + 0.08);
         o.connect(g).connect(out); o.start(t); o.stop(t + 0.1);
@@ -237,6 +238,38 @@ test('the scene follows the beat of another tab, until listening stops', async (
   await page.getByRole('button', { name: 'Stop listening' }).click();
   await expect(page.locator('#song')).toHaveText('No music yet');
   expect(await page.evaluate(() => (window as { shared?: MediaStream }).shared!.getTracks().map((t) => t.readyState))).toEqual(['ended', 'ended']);
+});
+
+test('beats are shown when they are heard, also after tapping', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chrome and Edge can share the sound of a tab');
+  await fakeTab(page, 'beat');
+  await open(page);
+  await page.getByRole('button', { name: 'Listen to a tab' }).click();
+  await expect(page.locator('#bpm')).toHaveText('80 BPM', { timeout: 20_000 });
+  /** the middle one of the distances, in milliseconds, from the scene's beats to the clicks */
+  const late = () => page.evaluate(() => new Promise<number>((done) => {
+    const strip = document.querySelector<HTMLElement>('#beats')!, first = (window as unknown as { firstClick: number }).firstClick, off: number[] = [];
+    new MutationObserver((_, watch) => {
+      const beats = (performance.now() - first) / 750;
+      off.push((beats - Math.round(beats)) * 750);
+      if (off.length < 7) return;
+      watch.disconnect();
+      done(off.sort((a, b) => a - b)[3]);
+    }).observe(strip, { attributeFilter: ['data-beat'] });
+  }));
+  await page.waitForTimeout(3000);
+  expect(Math.abs(await late())).toBeLessThan(60);
+  // unsteady taps, on the beat
+  await page.evaluate(async () => {
+    const first = (window as unknown as { firstClick: number }).firstClick, from = Math.ceil((performance.now() - first) / 750) + 1;
+    for (const [i, off] of [15, -20, 20, -15, 10, -10].entries()) {
+      await new Promise((r) => setTimeout(r, first + (from + i) * 750 + off - performance.now()));
+      document.querySelector<HTMLButtonElement>('#tap')!.click();
+    }
+  });
+  await expect(page.getByRole('status')).toHaveText('Following your taps. Keep tapping to adjust.');
+  await page.waitForTimeout(6000);
+  expect(Math.abs(await late())).toBeLessThan(60);
 });
 
 test('sharing a tab without sound, or not sharing, is explained', async ({ page, browserName }) => {

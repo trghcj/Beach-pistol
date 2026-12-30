@@ -20,6 +20,7 @@ export function foldBpm(bpm: number): number {
 }
 
 function repeats(r: Float32Array, lag: number): number {
+  if (lag >= r.length) return 0;
   let sum = 0;
   for (let i = 0; i + lag < r.length; i++) sum += r[i] * r[i + lag];
   return sum / (r.length - lag);
@@ -41,20 +42,30 @@ function wave(r: Float32Array, period: number): { power: number; phase: number }
   return { power: re * re + im * im, phase: Math.atan2(im, re) / w };
 }
 
-export function detectTempo(samples: Float32Array, rate: number): Tempo | null {
+/** Beats from `a` to the nearest beat of `b`, between -0.5 and 0.5. */
+export function beatsApart(a: Tempo, b: Tempo): number {
+  const beats = ((b.offset - a.offset) * a.bpm) / 60;
+  return beats - Math.round(beats);
+}
+
+/** With a hint, such as from taps, only its tempo is looked for, and the beats nearest to it are taken. */
+export function detectTempo(samples: Float32Array, rate: number, hint?: Tempo): Tempo | null {
   const hop = Math.round(rate / HOPS_PER_SECOND), hops = rate / hop;
   if (samples.length < MIN_SECONDS * rate) return null;
   const r = onsets(samples.subarray(0, Math.floor(MAX_SECONDS * rate)), rate, hop);
   const whole = repeats(r, 0);
   if (whole <= 0) return null;
 
-  // a rough period: strong repeats, with a mild preference for everyday tempos
+  // A rough period: strong repeats after one to four beats, with a mild preference for everyday tempos.
+  // A cross-rhythm repeats well at first, but not all four times.
+  const known = new Map<number, number>();
+  const at = (l: number) => known.get(l) ?? (known.set(l, repeats(r, l)), known.get(l)!);
+  const around = (l: number) => Math.max(at(l - 1), at(l), at(l + 1));
   let lag = 0, best = 0, strength = 0;
-  for (let l = Math.floor((hops * 60) / 200); l <= Math.ceil((hops * 60) / 50); l++) {
-    const once = Math.max(repeats(r, l - 1), repeats(r, l), repeats(r, l + 1));
-    const twice = Math.max(repeats(r, 2 * l - 1), repeats(r, 2 * l), repeats(r, 2 * l + 1));
-    const octaves = Math.log2((hops * 60) / l / 110);
-    const score = (once + 0.5 * twice) * Math.exp(-0.5 * octaves * octaves);
+  const [fast, slow] = hint ? [hint.bpm * 1.08, hint.bpm / 1.08] : [200, 50];
+  for (let l = Math.floor((hops * 60) / fast); l <= Math.ceil((hops * 60) / slow); l++) {
+    const once = around(l), octaves = Math.log2((hops * 60) / l / 120);
+    const score = (once + around(2 * l) + around(3 * l) + around(4 * l)) * Math.exp(-0.5 * octaves * octaves);
     if (score > best) [best, lag, strength] = [score, l, once];
   }
   if (strength < CONFIDENCE * whole) return null;
@@ -72,6 +83,10 @@ export function detectTempo(samples: Float32Array, rate: number): Tempo | null {
     [phase, spacing] = one.power >= two.power ? [one.phase, p] : [two.phase, p / 2];
   }
 
+  if (hint) {
+    const bpm = (hops * 60) / period, one = { bpm, offset: phase / hops }, other = { bpm, offset: (phase + period / 2) / hops };
+    return Math.abs(beatsApart(one, hint)) <= Math.abs(beatsApart(other, hint)) ? one : other;
+  }
   // several moments can be the beat then: keep the strongest
   const raw = (hops * 60) / period, bpm = foldBpm(raw), step = period * (raw / bpm);
   let offset = phase, comb = -Infinity;
@@ -97,9 +112,13 @@ export class TapTempo {
   tap(seconds: number): Tempo | null {
     const last = this.taps.at(-1);
     if (last !== undefined && (seconds - last > 2 || seconds <= last)) this.taps = [];
-    this.taps = [...this.taps, seconds].slice(-8);
+    this.taps = [...this.taps, seconds].slice(-32);
     if (this.taps.length < 4) return null;
-    const beat = (seconds - this.taps[0]) / (this.taps.length - 1);
-    return { bpm: foldBpm(60 / beat), offset: seconds };
+    // the straight line that fits all taps best: single early or late ones hardly matter
+    const n = this.taps.length, middle = (n - 1) / 2, mean = this.taps.reduce((a, b) => a + b, 0) / n;
+    let up = 0, across = 0;
+    this.taps.forEach((t, i) => { up += (i - middle) * (t - mean); across += (i - middle) ** 2; });
+    const beat = up / across;
+    return { bpm: foldBpm(60 / beat), offset: mean + middle * beat };
   }
 }
