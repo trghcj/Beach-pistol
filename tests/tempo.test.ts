@@ -1,0 +1,37 @@
+import { expect, test } from 'vitest';
+import { detectTempo, foldBpm, TapTempo } from '../src/tempo';
+import { clicks, noise } from './signals';
+
+const RATE = 22050;
+
+test.each([[120, 60], [66, 66], [48, 96], [100, 50], [174, 87]])('folds %i BPM to %i', (from, to) => {
+  expect(foldBpm(from)).toBe(to);
+});
+
+test.each([[66, 66], [90, 90], [128, 64]])('finds the beat of a %i BPM click track', (bpm, folded) => {
+  const t = detectTempo(clicks({ bpm, offset: 0.25, seconds: 30, rate: RATE }), RATE)!;
+  expect(Math.abs(t.bpm - folded)).toBeLessThan(0.5);
+  const beat = 60 / bpm, err = (((t.offset - 0.25) % beat) + beat) % beat;
+  expect(Math.min(err, beat - err)).toBeLessThan(0.04);
+});
+
+test('finds the beat under noise', () => {
+  const s = clicks({ bpm: 80, offset: 0.1, seconds: 30, rate: RATE });
+  noise(s.length, 0.08).forEach((v, i) => { s[i] += v; });
+  expect(Math.abs(detectTempo(s, RATE)!.bpm - 80)).toBeLessThan(0.5);
+});
+
+test('silence, steady noise and very short sounds have no tempo', () => {
+  expect(detectTempo(new Float32Array(RATE * 20), RATE)).toBeNull();
+  expect(detectTempo(noise(RATE * 20), RATE)).toBeNull();
+  expect(detectTempo(clicks({ bpm: 90, offset: 0, seconds: 1, rate: RATE }), RATE)).toBeNull();
+});
+
+test('tapping needs four taps, and starts over after a 2 s pause', () => {
+  const t = new TapTempo();
+  expect([0, 0.8, 1.6].map((s) => t.tap(s))).toEqual([null, null, null]);
+  const tempo = t.tap(2.4)!;
+  expect(tempo.bpm).toBeCloseTo(75);
+  expect(tempo.offset).toBe(2.4);
+  expect(t.tap(9)).toBeNull();
+});
