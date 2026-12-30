@@ -9,3 +9,9 @@ export function positionAt(songTime: number, tempo: Tempo): number {
 export function realign(previous: number, next: number): number {
   return Math.round(previous - next);
 }
+
+/** The next scene position when the beat is only estimated: it runs a little faster or slower until it lands on the beat. */
+export function chase(shown: number, target: number, beats: number): number {
+  const off = target - (shown + beats), near = off - Math.round(off);
+  return shown + beats * (1 + Math.min(0.25, Math.max(-0.25, near * 1.5)));
+}

@@ -104,6 +104,58 @@ describe('playing', () => {
   });
 });
 
+describe('listening to another tab', () => {
+  const live = () => ({ name: 'Another tab', clock: 0, stopped: 0, time() { return this.clock; }, stop() { this.stopped++; } });
+  test('the scene settles on the beat it hears', () => {
+    const { player } = setup(), tab = live();
+    player.listen(tab);
+    expect(player.state).toMatchObject({ name: 'Another tab', live: true, playing: true, tempoState: 'finding' });
+    player.heard({ bpm: 90, offset: 0.25 });
+    expect(player.state.tempoState).toBe('live');
+    let at = 0;
+    for (let t = 0; t < 10; t += 1 / 60) { tab.clock = t; at = player.position(100 + t); }
+    const off = (tab.clock - 0.25) * 1.5 - at;
+    expect(Math.abs(off - Math.round(off))).toBeLessThan(0.03);
+  });
+  test('it takes the place of a song, whose late pause changes nothing', async () => {
+    const { audio, player } = setup();
+    await player.load(song('a.mp3')); await player.toggle();
+    player.listen(live());
+    expect(audio.paused).toBe(true);
+    audio.dispatchEvent(new Event('pause'));
+    expect(player.state.playing).toBe(true);
+  });
+  test('pause holds the scene, taps win over listening', () => {
+    const { player } = setup(), tab = live();
+    player.listen(tab);
+    player.position(1); void player.toggle();
+    expect(player.position(9)).toBe(player.position(5));
+    void player.toggle();
+    for (const t of [1, 1.75, 2.5, 3.25]) { tab.clock = t; player.tap(); }
+    player.heard({ bpm: 60, offset: 0 });
+    expect(player.state.tempo.bpm).toBeCloseTo(80);
+  });
+  test.each(['silent', 'unclear'] as const)('%s keeps the scene moving', (what) => {
+    const { player } = setup();
+    player.listen(live()); player.heard(what);
+    expect(player.state.tempoState).toBe(what === 'silent' ? 'silent' : 'unclear');
+    const from = player.position(1);
+    expect(player.position(1.1) - from).toBeCloseTo(0.11);
+  });
+  test('a song, or the end of sharing, stops it', async () => {
+    const { player } = setup(), one = live(), two = live();
+    player.listen(one);
+    await player.load(song('a.mp3'));
+    expect(one.stopped).toBe(1);
+    expect(player.state).toMatchObject({ live: false, name: 'a.mp3' });
+    player.listen(two); player.stopListening();
+    expect(two.stopped).toBe(1);
+    expect(player.state).toMatchObject({ live: false, name: null, moving: true, playing: false });
+    player.stopListening();
+    expect(two.stopped).toBe(1);
+  });
+});
+
 describe('loading', () => {
   test('a song that cannot play is reported, and the scene keeps moving', async () => {
     const { audio, player } = setup();

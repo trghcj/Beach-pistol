@@ -26,7 +26,7 @@ test('a chosen song plays, its beat is found, and pause stops it', async ({ page
   await open(page);
   await choose(page);
   await expect(page.locator('#song')).toHaveText('click-90.wav');
-  await expect(page.locator('#bpm')).toHaveText('90 BPM');
+  await expect(page.locator('#bpm')).toHaveText('90 BPM', { timeout: 20_000 });
   await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
   await expect.poll(() => songTime(page)).toBeGreaterThan(0.5);
   await page.getByRole('button', { name: 'Pause' }).click();
@@ -37,8 +37,8 @@ test('a chosen song plays, its beat is found, and pause stops it', async ({ page
 
 test('bad links explain themselves while the scene keeps moving', async ({ page }) => {
   await open(page);
-  const field = page.getByLabel('Audio link'), message = page.getByRole('status');
-  await field.fill('hello');
+  const field = page.getByLabel('Song name or audio link'), message = page.getByRole('status');
+  await field.fill('example.com/a.mp3');
   await page.getByRole('button', { name: 'Add' }).click();
   await expect(message).toHaveText("That doesn't look like a link. Paste the full address, starting with https://");
   await field.fill('http://example.com/a.mp3');
@@ -56,7 +56,7 @@ test('a site that hides its samples still plays, and tapping sets the tempo', as
   test.skip(browserName === 'webkit' && process.platform === 'win32', 'this build of WebKit loads audio past the test route');
   await page.route('https://songs.test/**', (r) => r.fulfill({ status: 200, contentType: 'audio/wav', headers: { 'access-control-allow-origin': 'https://other.test' }, body: clickTrack(90, 12) }));
   await open(page);
-  await page.getByLabel('Audio link').fill('https://songs.test/song.wav');
+  await page.getByLabel('Song name or audio link').fill('https://songs.test/song.wav');
   await page.getByRole('button', { name: 'Add' }).click();
   await expect(page.getByRole('status')).toHaveText("Playing. This site doesn't let us find the beat, so tap along with Tap tempo.");
   await expect.poll(() => songTime(page)).toBeGreaterThan(0.2);
@@ -143,4 +143,116 @@ test('a file that is not audio is called a file, not a link', async ({ page }) =
   await open(page);
   await page.getByLabel('Choose a file').setInputFiles({ name: 'notes.wav', mimeType: 'audio/wav', buffer: Buffer.from('not a sound') });
   await expect(page.getByRole('status')).toHaveText("That file didn't play. Your browser may not support its format.");
+});
+
+const ALLOW = { 'access-control-allow-origin': '*' };
+const track = (id: string, title: string, artist: string) => ({ id, title, duration: 185, is_streamable: true, user: { name: artist } });
+async function fakeAudius(page: Page, tracks: object[] | null) {
+  await page.route('https://api.audius.co/**', (r) => r.request().url().includes('/search?')
+    ? r.fulfill(tracks ? { json: { data: tracks }, headers: ALLOW } : { status: 503, body: 'busy', headers: ALLOW })
+    : r.fulfill({ contentType: 'audio/wav', headers: ALLOW, body: clickTrack(90, 12) }));
+}
+async function search(page: Page, words: string) {
+  await page.getByLabel('Song name or audio link').fill(words);
+  await page.getByRole('button', { name: 'Search' }).click();
+}
+
+test('a song is found on Audius, played, and its beat is found', async ({ page, browserName }) => {
+  await fakeAudius(page, [track('aaa', 'Rain', 'Ana'), track('bbb', '<b>Sun</b>', 'Ben')]);
+  await open(page);
+  await search(page, 'rain');
+  await expect(page.getByRole('status')).toHaveText('2 songs found. Pick one to play it.');
+  await expect(page.locator('#songs b')).toHaveCount(0);
+  await page.screenshot({ path: 'test-results/results.png' });
+  test.skip(browserName === 'webkit' && process.platform === 'win32', 'this build of WebKit loads audio past the test route');
+  await page.getByRole('button', { name: /<b>Sun<\/b>/ }).click();
+  await expect(page.locator('#song')).toHaveText('<b>Sun</b>, Ben');
+  await expect(page.locator('#results')).toBeHidden();
+  await expect(page.locator('#bpm')).toHaveText('90 BPM', { timeout: 20_000 });
+  await expect.poll(() => songTime(page)).toBeGreaterThan(0.3);
+});
+
+test('a search without an answer, or without songs, says so', async ({ page }) => {
+  const message = page.getByRole('status');
+  await fakeAudius(page, null);
+  await open(page);
+  await search(page, 'rain');
+  await expect(message).toHaveText("Audius didn't answer. Try again in a moment.");
+  await page.unrouteAll();
+  await fakeAudius(page, []);
+  await search(page, 'qqqq');
+  await expect(message).toHaveText('No songs found for “qqqq”. Try other words.');
+});
+
+for (const [width, height] of [[1440, 900], [390, 844], [844, 390]]) {
+  test(`six songs fit at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await fakeAudius(page, Array.from({ length: 6 }, (_, i) => track(`t${i}`, 'A very long song title that goes on and on, extended mix', 'An artist with a long name')));
+    await open(page);
+    const more = page.getByRole('button', { name: 'Music', exact: true });
+    if (await more.isVisible()) await more.click();
+    await search(page, 'long');
+    await expect(page.locator('#songs button')).toHaveCount(6);
+    await page.screenshot({ path: `test-results/songs-${width}.png` });
+    const box = (await page.locator('#music').boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    expect(await page.locator('#music').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    expect(await page.locator('#songs button').evaluateAll((all) => Math.min(...all.map((e) => e.getBoundingClientRect().height)))).toBeGreaterThanOrEqual(44);
+  });
+}
+
+/** Stands in for the browser's tab picker: a click on every beat, a tab without sound, or a refusal. */
+const fakeTab = (page: Page, kind: 'beat' | 'mute' | 'refused') => page.addInitScript((k) => {
+  navigator.mediaDevices.getDisplayMedia = async (asked) => {
+    if (typeof asked?.video === 'object' && 'frameRate' in asked.video) throw new Error('a low frame rate slows the whole window down');
+    if (k === 'refused') throw new DOMException('no', 'NotAllowedError');
+    const picture = document.createElement('canvas');
+    picture.getContext('2d');
+    const stream = picture.captureStream(1);
+    if (k === 'beat') {
+      const c = new AudioContext(), out = c.createMediaStreamDestination();
+      for (let i = 0; i < 80; i++) {
+        const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + 0.2 + (i * 60) / 80;
+        o.frequency.value = 180;
+        g.gain.setValueAtTime(0, 0); g.gain.setValueAtTime(0.8, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.07); g.gain.setValueAtTime(0, t + 0.08);
+        o.connect(g).connect(out); o.start(t); o.stop(t + 0.1);
+      }
+      stream.addTrack(out.stream.getAudioTracks()[0]);
+      (window as { shared?: MediaStream }).shared = stream;
+    }
+    return stream;
+  };
+}, kind);
+
+test('the scene follows the beat of another tab, until listening stops', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chrome and Edge can share the sound of a tab');
+  await fakeTab(page, 'beat');
+  await open(page);
+  await page.getByRole('button', { name: 'Listen to a tab' }).click();
+  await expect(page.locator('#song')).toHaveText('Another tab');
+  await expect(page.locator('#bpm')).toHaveText('80 BPM', { timeout: 20_000 });
+  await expect(page.getByRole('status')).toHaveText('Following the other tab. If the scene seems off, use Tap tempo.');
+  await expect(page.getByLabel('Volume')).toBeDisabled();
+  await page.getByRole('button', { name: 'Stop listening' }).click();
+  await expect(page.locator('#song')).toHaveText('No music yet');
+  expect(await page.evaluate(() => (window as { shared?: MediaStream }).shared!.getTracks().map((t) => t.readyState))).toEqual(['ended', 'ended']);
+});
+
+test('sharing a tab without sound, or not sharing, is explained', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chrome and Edge can share the sound of a tab');
+  await fakeTab(page, 'mute');
+  await open(page);
+  await page.getByRole('button', { name: 'Listen to a tab' }).click();
+  await expect(page.getByRole('status')).toHaveText('That was shared without sound. Try again, pick a browser tab, and turn on sharing its audio.');
+  await fakeTab(page, 'refused');
+  await open(page);
+  await page.getByRole('button', { name: 'Listen to a tab' }).click();
+  await expect(page.getByRole('status')).toHaveText('No tab was shared. Pick one, and allow its sound.');
+});
+
+test('browsers that cannot listen to a tab do not offer it', async ({ page, browserName }) => {
+  test.skip(browserName === 'chromium', 'this one can');
+  await open(page);
+  await expect(page.locator('#listen')).toBeHidden();
 });

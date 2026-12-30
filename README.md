@@ -10,10 +10,20 @@ The pistol is a fictional shape made of five display parts. It is not a model of
 
 ## Music
 
-Paste a link to an audio file, or choose a file from your device. Files stay on your device.
+There are four ways to add music:
 
-- The link must start with `https://` and lead straight to the audio, such as an `.mp3`.
-- YouTube and Spotify links do not work.
+- **Search:** type a song name to find it on [Audius](https://audius.co), a free music service. Your
+  words go to Audius, and so does the request for the song. Songs over 15 minutes are left out.
+- **Paste a link.** It must start with `https://` and lead straight to the audio, such as an `.mp3`.
+- **Choose a file.** Files stay on your device.
+- **Listen to a tab** (Chrome and Edge on a computer): play music in another tab, press the button,
+  pick that tab and allow its audio. The scene follows its beat. The sound is not recorded or sent.
+
+Good to know:
+
+- YouTube and Spotify links do not work. Play them in another tab and use **Listen to a tab**; a site may
+  still block its sound.
+- The beat is found in about four songs out of five. If the scene seems off, use **Tap tempo**.
 - Some sites do not let the page look at the sound. The song still plays; press **Tap tempo** in
   time with it and the scene follows your taps.
 

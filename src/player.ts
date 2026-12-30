@@ -1,9 +1,18 @@
 /** Plays a song and says where in the loop the scene should be. */
-import { positionAt, realign } from './clock';
-import { detectTempo, TapTempo, type Tempo } from './tempo';
+import { chase, positionAt, realign } from './clock';
+import type { Heard } from './ear';
+import { TapTempo, type Tempo } from './tempo';
 
-export type TempoState = 'none' | 'finding' | 'found' | 'blocked' | 'unclear' | 'tapped';
+export type TempoState = 'none' | 'finding' | 'found' | 'blocked' | 'unclear' | 'tapped' | 'live' | 'silent';
 export type Analyse = (source: string | File, signal: AbortSignal) => Promise<Tempo | null | 'blocked'>;
+
+/** Sound that plays elsewhere and is only listened to. */
+export interface Live {
+  name: string;
+  /** seconds since listening began */
+  time(): number;
+  stop(): void;
+}
 
 export interface PlayerState {
   name: string | null;
@@ -11,6 +20,8 @@ export interface PlayerState {
   playing: boolean;
   /** the silent loop is running; only matters while no song has started */
   moving: boolean;
+  /** following the sound of another tab */
+  live: boolean;
   loadError: boolean;
   tempo: Tempo;
   tempoState: TempoState;
@@ -35,22 +46,24 @@ export class Player {
   private added = 0;                       // keeps the position continuous when the clock changes
   private moved = true;                    // the clock changed since the last position
   private silentSince: number | null = null;
-  private heard = { time: -1, at: 0 };     // last report of the audio clock, and when it came
+  private report = { time: -1, at: 0 };     // last report of the audio clock, and when it came
   private lastTime = 0;
+  private live: Live | null = null;
+  private lastNow: number | null = null;   // when the last position was handed out, while listening
 
   constructor(private readonly audio: HTMLAudioElement, private readonly analyse: Analyse, options: { moving?: boolean; beat?: number } = {}) {
     this.shown = options.beat ?? 0;
-    this.state = { name: null, playing: false, moving: options.moving ?? true, loadError: false, tempo: SILENT, tempoState: 'none', start: 0, volume: 0.8, duration: NaN };
+    this.state = { name: null, playing: false, moving: options.moving ?? true, live: false, loadError: false, tempo: SILENT, tempoState: 'none', start: 0, volume: 0.8, duration: NaN };
     audio.volume = this.state.volume;
     audio.addEventListener('play', () => { this.started = this.moved = true; this.set({ playing: true }); });
-    audio.addEventListener('pause', () => this.set({ playing: false }));
+    audio.addEventListener('pause', () => { if (!this.live) this.set({ playing: false }); });
     audio.addEventListener('ended', () => { this.seek(this.state.start); void this.play(); });
     audio.addEventListener('loadedmetadata', () => {
       this.set({ duration: audio.duration });
       this.setStart(this.state.start);
     });
     audio.addEventListener('error', () => {
-      if (this.state.name === null) return;
+      if (this.state.name === null || this.live) return;
       this.pending?.abort();
       this.pending = null;
       this.leaveSong();
@@ -59,6 +72,7 @@ export class Player {
   }
 
   async load(source: { url: string; name: string } | File): Promise<void> {
+    this.stopListening();
     this.pending?.abort();
     const job = (this.pending = new AbortController());
     this.audio.pause();
@@ -78,12 +92,40 @@ export class Player {
     else this.set({ tempo: found, tempoState: 'found' });
   }
 
+  /** Follows sound that plays elsewhere, in place of a song. */
+  listen(live: Live): void {
+    this.stopListening();
+    this.pending?.abort();
+    this.pending = null;
+    this.live = live;
+    this.lastNow = null;
+    this.audio.pause();
+    this.leaveSong();
+    this.taps.clear();
+    this.set({ name: live.name, live: true, playing: true, loadError: false, tempo: SILENT, tempoState: 'finding' });
+  }
+
+  heard(what: Heard): void {
+    if (!this.live || this.state.tempoState === 'tapped') return;
+    if (typeof what === 'string') this.set({ tempoState: what });
+    else this.set({ tempo: what, tempoState: 'live' });
+  }
+
+  stopListening(): void {
+    if (!this.live) return;
+    this.live.stop();
+    this.live = null;
+    this.leaveSong();
+    this.set({ name: null, live: false, playing: false, moving: true, tempo: SILENT, tempoState: 'none' });
+  }
+
   /** Plays or pauses the song; without a song, the silent loop. */
   async toggle(): Promise<void> {
     if (this.state.name === null) {
       this.moved = true;
       this.set({ moving: !this.state.moving });
-    } else if (this.state.playing) this.audio.pause();
+    } else if (this.live) this.set({ playing: !this.state.playing });
+    else if (this.state.playing) this.audio.pause();
     else await this.play();
   }
 
@@ -91,7 +133,7 @@ export class Player {
     const { duration } = this.state;
     const start = Math.max(0, Number.isFinite(duration) ? Math.min(seconds, duration - 1) : seconds);
     this.set({ start });
-    if (this.state.name !== null) this.seek(start);
+    if (this.state.name !== null && !this.live) this.seek(start);
   }
 
   setVolume(volume: number): void {
@@ -101,7 +143,7 @@ export class Player {
 
   tap(): void {
     if (this.state.name === null) return;
-    const tempo = this.taps.tap(this.audio.currentTime);
+    const tempo = this.taps.tap(this.live ? this.live.time() : this.audio.currentTime);
     if (!tempo) return;
     this.moved = true;
     this.set({ tempo, tempoState: 'tapped' });
@@ -109,6 +151,7 @@ export class Player {
 
   /** Beats since the scene began. `now` is any steady clock in seconds. */
   position(now: number): number {
+    if (this.live) return this.livePosition(this.live, now);
     const song = this.started && this.state.name !== null;
     if (!song && !this.state.moving) return this.shown;
     if (song) {
@@ -126,11 +169,21 @@ export class Player {
     return this.shown;
   }
 
+  private livePosition(live: Live, now: number): number {
+    const passed = this.lastNow === null ? 0 : now - this.lastNow, { tempo, tempoState, playing } = this.state;
+    this.lastNow = now;
+    if (!playing) return this.shown;
+    const beats = (Math.min(FILL, Math.max(0, passed)) * tempo.bpm) / 60;
+    const known = tempoState === 'live' || tempoState === 'tapped';
+    this.shown = known ? chase(this.shown, positionAt(live.time(), tempo), beats) : this.shown + beats;
+    return this.shown;
+  }
+
   /** The audio clock moves in small steps; this fills in between them. */
   private songTime(now: number): number {
     const time = this.audio.currentTime;
-    if (time !== this.heard.time) this.heard = { time, at: now };
-    const smooth = time + (this.state.playing ? Math.min(FILL, now - this.heard.at) : 0);
+    if (time !== this.report.time) this.report = { time, at: now };
+    const smooth = time + (this.state.playing ? Math.min(FILL, now - this.report.at) : 0);
     const back = this.lastTime - smooth;
     if (!(back > 0 && back <= FILL)) this.lastTime = smooth;
     return this.lastTime;
@@ -201,5 +254,15 @@ export async function analyseAudio(source: string | File, signal: AbortSignal): 
     const channel = sound.getChannelData(c);
     for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / sound.numberOfChannels;
   }
-  return detectTempo(mono, sound.sampleRate);
+  const worker = new Worker(new URL('./beat.worker.ts', import.meta.url), { type: 'module' });
+  try {
+    return await new Promise<Tempo | null>((done, fail) => {
+      worker.onmessage = ({ data }: MessageEvent<Tempo | null>) => done(data);
+      worker.onerror = fail;
+      signal.addEventListener('abort', () => done(null));
+      worker.postMessage({ song: mono, rate: sound.sampleRate }, [mono.buffer]);
+    });
+  } finally {
+    worker.terminate();
+  }
 }

@@ -29,10 +29,10 @@
   </div>
   <div id="settings">
     <form id="add" class="add" novalidate>
-      <label for="link">Audio link</label>
+      <label for="link">Song name or audio link</label>
       <div class="row">
-        <input id="link" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…/song.mp3">
-        <button type="submit" class="solid">Add</button>
+        <input id="link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="Search, or https://…/song.mp3">
+        <button id="go" type="submit" class="solid">Search</button>
       </div>
       <p id="message" role="status"></p>
     </form>
@@ -41,11 +41,16 @@
       <div class="slide"><label for="volume">Volume</label><input id="volume" type="range" min="0" max="100" step="1" value="80"><span id="volume-text" class="value" aria-hidden="true">80</span></div>
       <div class="row">
         <label class="file">Choose a file<input id="file" type="file" accept="audio/*"></label>
+        <button id="listen" type="button" hidden>Listen to a tab</button>
         <button id="tap" type="button" disabled>Tap tempo</button>
         <select id="quality" aria-label="Picture quality">
           <option value="auto">Quality: auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
         </select>
       </div>
+    </div>
+    <div id="results" role="group" aria-label="Songs found" hidden>
+      <ul id="songs"></ul>
+      <p class="source"><span>Songs from <a href="https://audius.co" target="_blank" rel="noopener noreferrer">Audius</a></span><button id="close" type="button" class="quiet">Close results</button></p>
     </div>
   </div>
 </section>

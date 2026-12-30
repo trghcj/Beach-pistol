@@ -1,4 +1,6 @@
 /** Finding the beat: from samples, or from taps. */
+import { onsets } from './onsets';
+
 export interface Tempo {
   bpm: number;
   /** a moment, in song seconds, when a beat lands */
@@ -17,28 +19,6 @@ export function foldBpm(bpm: number): number {
   return bpm;
 }
 
-/** How sharply the sound gets louder, 100 times a second, with the average removed. */
-function rises(samples: Float32Array, hop: number): Float32Array {
-  const n = Math.floor(samples.length / hop), energy = new Float32Array(n);
-  let total = 0;
-  for (let i = 0; i < n; i++) {
-    let e = 0;
-    for (let j = i * hop; j < (i + 1) * hop; j++) e += samples[j] * samples[j];
-    energy[i] = e;
-    total += e;
-  }
-  const out = new Float32Array(n);
-  if (total === 0) return out;
-  let mean = 0, last = Math.log1p((10 * energy[0] * n) / total);
-  for (let i = 1; i < n; i++) {
-    const now = Math.log1p((10 * energy[i] * n) / total);
-    out[i] = Math.max(0, now - last);
-    mean += out[i] / n;
-    last = now;
-  }
-  return out.map((v) => v - mean);
-}
-
 function repeats(r: Float32Array, lag: number): number {
   let sum = 0;
   for (let i = 0; i + lag < r.length; i++) sum += r[i] * r[i + lag];
@@ -54,7 +34,9 @@ function wave(r: Float32Array, period: number): { power: number; phase: number }
   for (let i = 0; i < r.length; i++) {
     re += r[i] * c;
     im += r[i] * s;
-    [c, s] = [c * turnRe - s * turnIm, s * turnRe + c * turnIm];
+    const next = c * turnRe - s * turnIm;
+    s = s * turnRe + c * turnIm;
+    c = next;
   }
   return { power: re * re + im * im, phase: Math.atan2(im, re) / w };
 }
@@ -62,7 +44,7 @@ function wave(r: Float32Array, period: number): { power: number; phase: number }
 export function detectTempo(samples: Float32Array, rate: number): Tempo | null {
   const hop = Math.round(rate / HOPS_PER_SECOND), hops = rate / hop;
   if (samples.length < MIN_SECONDS * rate) return null;
-  const r = rises(samples.subarray(0, Math.floor(MAX_SECONDS * rate)), hop);
+  const r = onsets(samples.subarray(0, Math.floor(MAX_SECONDS * rate)), rate, hop);
   const whole = repeats(r, 0);
   if (whole <= 0) return null;
 
