@@ -129,6 +129,8 @@ export async function createScene(canvas: HTMLCanvasElement, quality: Quality) {
       u.uShadow.value.set(x - 0.35 - 0.12 * y, 0.35 + 0.1 * y, 1.25 + 0.25 * y, (0.95 / (0.75 + 0.35 * y)) * (1 - 0.75 * f.dissolve));
       renderer.render(scene, camera);
     },
+    /** Moves the picture up by this many CSS pixels, to keep clear of the music bar. */
+    lift(pixels: number) { camera.setViewOffset(width, height, 0, pixels, width, height); },
     resize(w: number, h: number) { width = Math.max(1, w); height = Math.max(1, h); fit(); },
     setQuality,
     dispose() { sky.dispose(); shore.dispose(); pistol.dispose(); grains.dispose(); renderer.dispose(); },
