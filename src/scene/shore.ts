@@ -102,7 +102,7 @@ void main() {
     float run = smoothstep(-.03, .02, tail) * exp(-max(tail, 0.) * 2.6) * smoothstep(1., .72, uWave);
     c += vec3(1., .66, .20) * run * (1.05 * exp(-pow((d - .2) / (.24 * thin), 2.)) + .42 * exp(-pow((d - .2) / (1.15 * thin), 2.)));
   }
-  vec3 air = texture2D(uPano, panorama(az, .004, uSqueeze)).rgb;
+  vec3 air = textureLod(uPano, panorama(az, .002, uSqueeze), 1.).rgb;
   c = mix(c, air, .55 * smoothstep(250., 3500., far) * smoothstep(-.35, -.30, az * uSqueeze));
   c = finish(c, uBright);
   gl_FragColor = vec4(c + (hash(gl_FragCoord.xy) - .5) / 255., 1.);

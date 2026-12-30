@@ -94,6 +94,10 @@ export function detectTempo(samples: Float32Array, rate: number): Tempo | null {
 export class TapTempo {
   private taps: number[] = [];
 
+  clear(): void {
+    this.taps = [];
+  }
+
   tap(seconds: number): Tempo | null {
     const last = this.taps.at(-1);
     if (last !== undefined && (seconds - last > 2 || seconds <= last)) this.taps = [];
