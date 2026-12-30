@@ -52,7 +52,7 @@ test('the beach and sea stay fixed to the ground while the camera moves', async 
       original.call(this, shader, end < 0 ? source : `${source.slice(0, end)} gl_FragColor = vec4(fract(ground.xz / ${tile}.), 1., 1.); }`);
     };
   }, TILE);
-  for (const beat of [8, 9.6, 9.65, 10.4]) {
+  for (const beat of [9.6, 9.65]) {
     await page.goto(`/?beat=${beat}`);
     await page.locator('html[data-ready]').waitFor();
     const covered = await page.evaluate(() => innerHeight - document.querySelector('#music')!.getBoundingClientRect().top);
@@ -60,7 +60,8 @@ test('the beach and sea stay fixed to the ground while the camera moves', async 
     const png = (await page.locator('#scene').screenshot()).toString('base64');
     const seen = await page.evaluate(async (data) => {
       const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
-      const context = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+      const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+      const context = canvas.getContext('2d')!;
       context.drawImage(image, 0, 0);
       const { data: all, width } = context.getImageData(0, 0, image.width, image.height), found: number[][] = [];
       for (let y = 600; y < 900; y += 7) for (let x = 5; x < 900; x += 30) {

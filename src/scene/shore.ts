@@ -31,10 +31,35 @@ void main() {
 }
 `;
 
+/** A repeating tile for the small things: slope of the ripples in xy, sand grains in z, foam bubbles in w. */
+const DETAIL = /* glsl */ `
+varying vec2 vUv;
+${NOISE}
+float cells(vec2 u, float n) {       // 1 on the walls between bubbles
+  vec2 g = u * n, c = floor(g); float a = 9., b = 9.;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 at = c + vec2(x, y), id = mod(at, n), away = at + vec2(hash(id + 3.), hash(id + 47.)) - g;
+    float d = dot(away, away);
+    if (d < a) { b = a; a = d; } else b = min(b, d);
+  }
+  return 1. - smoothstep(-.05, .46, sqrt(b) - sqrt(a));
+}
+void main() {
+  vec2 slope = vec2(0);
+  for (int i = 0; i < 44; i++) {     // many small waves, mostly heading for the beach, each fitting the tile
+    float k = float(i), size = 2. + 22. * pow(k / 43., 1.4), a = (hash(vec2(k, 5.)) - .5) * 2.6;
+    vec2 way = floor(size * vec2(cos(a), sin(a)) + .5);
+    slope += way / length(way) * cos(6.2832 * (dot(way, vUv) + hash(vec2(k, 9.)))) * pow(size, -.35);
+  }
+  float grain = .6 * hash(floor(vUv * 512.)) + .4 * hash(floor(vUv * 256.) + 71.);
+  gl_FragColor = vec4(slope * .085 + .5, grain, max(cells(vUv, 9.), .75 * cells(vUv + .37, 21.)));
+}
+`;
+
 const VERT = /* glsl */ `void main() { gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }`;
 
 const FRAG = /* glsl */ `
-uniform sampler2D uPano, uSand;
+uniform sampler2D uPano, uSand, uDetail;
 uniform float uSqueeze, uBright, uWave, uCanopy, uTurn, uSoft;
 uniform vec4 uShadow;          // x, z, half length, strength
 uniform vec3 uTent, uCorner[4];
@@ -59,47 +84,68 @@ void main() {
   float az = atan(v.x, -v.z), el = asin(-v.y);
   float z = ground.z;
   // distance to the waterline: negative on the sand. Its small bends fade out far away, where they would look like teeth
-  float line = 1.25 + .34 * z / uSqueeze + .55 * sin(z * .11 + .6) * smoothstep(60., 0., -z) + .10 * sin(z * .9 + 1.) * exp(-far * .07) + .05 * sin(uTurn * 2. + z * .3);
-  float d = ground.x - line, thin = 1. + far * .035;
-
-  // sea
-  float swell = fbm(vec2(ground.x * .10 + .3 * sin(uTurn), z * .55 + .35 * cos(uTurn)) , 3) - .45;
-  float tilt = swell * .045 * smoothstep(0., .25, el);
-  vec3 seen = mirror(az, max(0., el * .85 + tilt) + .004, 3.2);
-  float facing = pow(1. - clamp(el * 1.35, 0., 1.), 3.);
-  vec3 deep = mix(vec3(.30, .55, .63), vec3(.55, .67, .72), smoothstep(6., .3, d));
-  vec3 sea = mix(deep, seen, .42 + .52 * facing);
-  float off = (az * uSqueeze - SUN_AZ) / uSqueeze;
-  float path = exp(-pow(off / (.013 + .075 * el), 2.)) + .30 * exp(-pow(off / (.06 + .22 * el), 2.));
-  sea += vec3(1., .60, .20) * path * (.58 + .5 * uBright) * (.72 + 1.1 * swell) * smoothstep(.62, .02, el);
-  sea *= 1. + .55 * swell * smoothstep(.02, .2, el);
+  float line = 1.25 + .34 * z / uSqueeze + .55 * sin(z * .11 + .6) * smoothstep(60., 0., -z) + .10 * sin(z * .9 + 1.) * exp(-far * .07);
+  // four waves a loop run up the sand and back, so the loop has no seam
+  float swash = .17 * sin(uTurn * 4. + z * .16) + .07 * sin(uTurn * 6. - z * .37), reach = ground.x - line + .22;
+  float d = ground.x - line + swash, thin = 1. + far * .035, turns = uTurn / 6.28318;
 
   // sand
   vec2 q = ground.xz;
   vec3 s1 = texture2D(uSand, q / 6.4).xyz, s2 = texture2D(uSand, mat2(.8, .6, -.6, .8) * q / 10.7 + .37).xyz;
-  float fade = exp(-far / 34.), damp = smoothstep(-1.5 * thin, -.25, d);
-  vec2 slope = ((s1.xy - .5) * .72 + (s2.xy - .5) * .46) * 2. * fade * (1. - .93 * damp);
+  float fade = exp(-far / 34.), damp = smoothstep(-1.3 * thin, -.12, reach);
+  float fine = texture2D(uDetail, q / 1.3).z - .5, coarse = texture2D(uDetail, mat2(.6, .8, -.8, .6) * q / 4.1).z - .5;
+  vec2 slope = ((s1.xy - .5) * .50 + (s2.xy - .5) * .34) * 2. * fade * (1. - .95 * damp);
   vec3 n = normalize(vec3(slope.x, .62, slope.y));
-  float sun = clamp(dot(n, normalize(vec3(.72, .42, -.55))), 0., 1.);
-  float hollow = mix(.72, clamp(.35 + .9 * mix(s1.z, s2.z, .4), 0., 1.1), fade * (1. - damp));
-  vec3 grain = mix(vec3(.80, .60, .44), vec3(.91, .735, .565), fbm(q * .35, 3) * .8 + .25 * (hash(floor(q * 90.)) - .5) * fade);
-  vec3 sand = grain * (vec3(.47, .45, .51) + vec3(.72, .61, .49) * sun * 1.12) * (.66 + .46 * hollow);
-  sand = mix(sand, vec3(.93, .74, .60), .30 * (1. - exp(-far / 90.)));
-  vec3 wet = mix(sand * vec3(.76, .71, .72), mirror(az, el * .9 + .01, 4.), .30 + .30 * facing);
-  sand = mix(sand, wet, damp * .9);
+  float sun = clamp((dot(n, normalize(vec3(.72, .42, -.55))) + .22) / 1.22, 0., 1.);
+  float hollow = mix(.80, clamp(.45 + .8 * mix(s1.z, s2.z, .4), 0., 1.08), fade * (1. - damp));
+  vec3 grain = mix(vec3(.80, .635, .485), vec3(.92, .775, .615), clamp(fbm(q * .35, 3) * 1.1 - .05, 0., 1.));
+  grain *= 1. + (.42 * fine + .34 * coarse) * (1. - .55 * damp);
+  vec3 sand = grain * (vec3(.46, .45, .50) + vec3(.70, .60, .48) * sun * 1.10) * (.66 + .44 * hollow);
+  sand += vec3(1., .85, .6) * smoothstep(.40, .5, fine) * sun * .22 * exp(-far / 7.) * (1. - damp);   // glinting grains
+  sand = mix(sand, vec3(.93, .76, .62), .30 * (1. - exp(-far / 90.)));
+  // wet sand is darker, and shines more the flatter one looks at it
+  float facing = pow(1. - clamp(el, 0., 1.), 4.);
+  vec3 shine = mirror(az + slope.x * .1, el * .95 + .01 + .03 * fine, 3.6);
+  sand = mix(sand, mix(sand * vec3(.60, .56, .57), shine, .16 + .50 * facing * smoothstep(.45, 1., damp)), damp * .95);
   float tent = exp(-dot(ground - uTent, ground - uTent) / 26.);
   sand += vec3(1., .62, .22) * tent * uCanopy * .55;
   vec2 sh = (ground.xz - uShadow.xy) / vec2(uShadow.z, uShadow.z * .42);
   float shade = uShadow.w * exp(-dot(sh, sh) * 1.5);
   sand *= 1. - shade * vec3(.62, .60, .50);
+
+  // sea: ripples of three sizes, all moving a whole number of tiles in one loop
+  vec2 r1 = texture2D(uDetail, q / 9. + vec2(-1., 0.) * turns * 2.).xy - .5;
+  vec2 r2 = texture2D(uDetail, mat2(.8, .6, -.6, .8) * q / 3.7 + vec2(-3., 1.) * turns).xy - .5;
+  vec2 r3 = texture2D(uDetail, mat2(.8, -.6, .6, .8) * q / 31. + vec2(-1., -0.) * turns).xy - .5;
+  float open = smoothstep(.1, 5., d);
+  vec2 lean = (r1 * .20 + r2 * .13 + r3 * .22) * (.30 + .70 * open);
+  // low waves roll in and die at the edge
+  float along = 1.6 * noise(vec2(z * .13, 3.)) + .5 * noise(vec2(z * .5, 8.)), roll = fract(d / 5.5 + turns * 4. + along);
+  float crest = smoothstep(0., .16, roll) * smoothstep(.62, .16, roll), high = smoothstep(.3, 1.6, d) * smoothstep(13., 4., d) * exp(-far / 45.);
+  lean.x += (smoothstep(.0, .08, roll) * smoothstep(.17, .08, roll) * -.16 + smoothstep(.16, .3, roll) * smoothstep(.6, .3, roll) * .05) * high;
+  vec3 up = normalize(vec3(-lean.x, 1., -lean.y)), back = reflect(v, up);
+  float skim = pow(1. - clamp(dot(-v, up), 0., 1.), 4.);
+  vec3 seen = mirror(atan(back.x, -back.z), abs(asin(clamp(back.y, -1., 1.))) + .004, 2.6);
+  float depth = 1. - exp(-max(d, 0.) * .34);
+  vec3 under = mix(sand * vec3(.80, .92, .88), vec3(.27, .55, .56), smoothstep(0., .55, depth));
+  under = mix(under, vec3(.13, .35, .42), smoothstep(.45, 1., depth)) * (1. + .22 * crest * high);
+  vec3 sea = mix(under, seen, clamp(.10 + .92 * skim, 0., .95) * smoothstep(-.1, 1.2, d));
+  float off = (az * uSqueeze - SUN_AZ) / uSqueeze;
+  float path = exp(-pow(off / (.016 + .10 * el), 2.)) + .30 * exp(-pow(off / (.06 + .26 * el), 2.));
+  float glint = smoothstep(.02, .17, r1.y * .7 + r2.x * .8 + r3.x * .5);
+  sea += vec3(1., .64, .26) * path * (.52 + .45 * uBright) * mix(.62, .22 + 1.75 * glint, exp(-far / 120.)) * smoothstep(.62, .02, el);
   sea *= 1. - .45 * shade;
 
-  // milky foam at the edge
-  float lace = fbm(vec2(d * .9, z * .45) + vec2(0., .5 * sin(uTurn)), 4);
-  vec3 c = mix(sand, sea, smoothstep(-.10 * thin, .22 * thin, d));
-  float foam = exp(-pow((d - .16) / (.20 * thin), 2.)) * (.62 + .6 * lace)
-    + .42 * exp(-pow((d - 1.25 - .5 * lace) / (.55 * thin), 2.)) + .22 * exp(-pow((d - 3.2 - lace) / (.8 * thin), 2.));
-  c = mix(c, vec3(.985, .925, .885), clamp(foam, 0., .92) * smoothstep(-.35 * thin, .05, d) * exp(-far / 260.));
+  // foam: a lacy edge, thin webs left behind it, and a line on each rolling wave
+  vec2 drift = vec2(r2.x, r1.y) * .10;
+  float web = texture2D(uDetail, q / 2.6 + drift + .02 * sin(uTurn)).w, soft = fbm(vec2(d * .9, z * .45) + vec2(0., .5 * sin(uTurn)), 3);
+  float near = exp(-far / 40.);
+  web = mix(.55, web, near);
+  vec3 c = mix(sand, sea, smoothstep(-.06 * thin, .16 * thin, d));
+  float foam = exp(-pow((d - .10) / (.13 * thin), 2.)) * (.55 + .55 * web)
+    + smoothstep(.0, .2, d) * exp(-d / (.9 * thin)) * smoothstep(.30, .75, web * .75 + soft * .5) * .75
+    + smoothstep(.03, .10, roll) * smoothstep(.30, .11, roll) * high * smoothstep(.42, .85, soft + .45 * web) * .85;
+  c = mix(c, vec3(.975, .925, .885) * (.90 + .14 * web), clamp(foam, 0., .93) * smoothstep(-.25 * thin, .04, d) * exp(-far / 260.));
 
   // the gold wave runs from the front of the beach to the mountains
   if (uWave > 0.) {
@@ -114,12 +160,12 @@ void main() {
 }
 `;
 
-function sandTile(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
-  const target = new THREE.WebGLRenderTarget(1024, 1024, {
+function paintTile(renderer: THREE.WebGLRenderer, size: number, fragmentShader: string): THREE.WebGLRenderTarget {
+  const target = new THREE.WebGLRenderTarget(size, size, {
     generateMipmaps: true, depthBuffer: false, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
     minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 8,
   });
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ vertexShader: FULL, fragmentShader: TILE, depthTest: false }));
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ vertexShader: FULL, fragmentShader, depthTest: false }));
   quad.frustumCulled = false;
   renderer.setRenderTarget(target);
   renderer.render(new THREE.Scene().add(quad), new THREE.Camera());
@@ -130,14 +176,14 @@ function sandTile(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
 }
 
 export function createShore(renderer: THREE.WebGLRenderer, panorama: THREE.Texture, corners: THREE.Vector3[]) {
-  const tile = sandTile(renderer);
+  const tile = paintTile(renderer, 1024, TILE), detail = paintTile(renderer, 512, DETAIL);
   const uniforms = {
-    uPano: { value: panorama }, uSand: { value: tile.texture }, uSqueeze: { value: 1 }, uBright: { value: 0 }, uWave: { value: 0 },
+    uPano: { value: panorama }, uSand: { value: tile.texture }, uDetail: { value: detail.texture }, uSqueeze: { value: 1 }, uBright: { value: 0 }, uWave: { value: 0 },
     uCanopy: { value: 0 }, uTurn: { value: 0 }, uSoft: { value: 1 }, uShadow: { value: new THREE.Vector4() }, uTent: { value: new THREE.Vector3() },
     uCorner: { value: corners }, uSize: { value: new THREE.Vector2() },
   };
   const plane = new THREE.PlaneGeometry(120000, 60100).rotateX(-Math.PI / 2).translate(0, 0, -30000);
   const mesh = new THREE.Mesh(plane, new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms }));
   mesh.frustumCulled = false;
-  return { mesh, uniforms, dispose() { tile.dispose(); plane.dispose(); mesh.material.dispose(); } };
+  return { mesh, uniforms, dispose() { tile.dispose(); detail.dispose(); plane.dispose(); mesh.material.dispose(); } };
 }
